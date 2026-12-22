@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Margallo's Bros — X-mas Zombie Nightmare 2026</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="rotate-notice">
+    <p>RUOTA IL DISPOSITIVO IN ORIZZONTALE PER GIOCARE</p>
+  </div>
+
+  <main id="game-shell">
+    <canvas id="game-canvas" width="480" height="270"></canvas>
+
+    <!-- Controlli touch orizzontali (visibili su touch/schermi piccoli) -->
+    <div id="touch-controls" aria-label="Controlli Touch">
+      <div class="touch-group">
+        <button type="button" id="btn-left">◀</button>
+        <button type="button" id="btn-right">▶</button>
+      </div>
+      <div class="touch-group">
+        <button type="button" id="btn-jump">SALTO</button>
+        <button type="button" id="btn-atk1">ATT 1</button>
+        <button type="button" id="btn-atk2">ATT 2</button>
+        <button type="button" id="btn-star">STAR</button>
+      </div>
+    </div>
+  </main>
+
+  <script type="module" src="src/core/GameLoop.js"></script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html, body {
+  width: 100%;
+  height: 100dvh;
+  background: #0b0f17;
+  color: #f4f7fb;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  overflow: hidden;
+}
+
+#game-shell {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#game-canvas {
+  width: 100vw;
+  height: 100dvh;
+  max-width: 177.78dvh; /* rapporto 16:9 */
+  max-height: 56.25vw;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  background: #101826;
+}
+
+#touch-controls {
+  display: none;
+  position: fixed;
+  inset: auto 12px 12px 12px;
+  justify-content: space-between;
+  align-items: flex-end;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.touch-group {
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+#touch-controls button {
+  padding: 12px 14px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(16, 24, 38, 0.78);
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  border-radius: 6px;
+  touch-action: manipulation;
+}
+
+@media (pointer: coarse) {
+  #touch-controls {
+    display: flex;
+  }
+}
+
+#rotate-notice {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: #0b0f17;
+  color: #ffe66d;
+  z-index: 50;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px;
+  font-size: 15px;
+  letter-spacing: 0.06em;
+}
+
+@media (pointer: coarse) and (orientation: portrait) {
+  #rotate-notice {
+    display: flex;
+  }
+}
