@@ -10,6 +10,24 @@
   <div id="game-shell">
     <canvas id="game-canvas" width="480" height="360"></canvas>
   </div>
+
+  <div id="touch-controls" aria-label="Controlli touch">
+    <div class="touch-group">
+      <button type="button" data-action="P1_LEFT" aria-label="Sinistra">◀</button>
+      <button type="button" data-action="P1_RIGHT" aria-label="Destra">▶</button>
+      <button type="button" data-action="P1_UP" aria-label="Su">▲</button>
+      <button type="button" data-action="P1_DOWN" aria-label="Giù">▼</button>
+    </div>
+    <div class="touch-group">
+      <button type="button" data-action="P1_ATK1" aria-label="Azione A">A</button>
+      <button type="button" data-action="P1_ATK2" aria-label="Azione B">B</button>
+    </div>
+  </div>
+
+  <div id="rotate-notice" role="status" aria-live="polite">
+    Ruota il dispositivo in orizzontale per giocare
+  </div>
+
   <script type="module" src="./src/core/GameLoop.js"></script>
 </body>
 </html>
