@@ -44,21 +44,32 @@ export class UnifiedInput {
     if (this._bound) return;
     this._bound = true;
 
+    const setBtnActive = (action, isActive) => {
+      root.querySelectorAll(`[data-action="${action}"]`).forEach((b) => {
+        b.classList.toggle("is-active", isActive);
+      });
+    };
+
     window.addEventListener("keydown", (e) => {
       const action = KEY_TO_ACTION[e.code];
       if (!action) return;
       e.preventDefault();
       this.down.add(action);
+      setBtnActive(action, true);
     });
 
     window.addEventListener("keyup", (e) => {
       const action = KEY_TO_ACTION[e.code];
       if (!action) return;
       this.down.delete(action);
+      setBtnActive(action, false);
     });
 
     window.addEventListener("blur", () => {
       this.down.clear();
+      root.querySelectorAll("[data-action].is-active").forEach((b) => {
+        b.classList.remove("is-active");
+      });
     });
 
     const activePointers = new Map();

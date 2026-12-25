@@ -11,39 +11,46 @@
     <canvas id="game-canvas" width="480" height="360"></canvas>
   </div>
 
-  <div id="touch-controls" aria-label="Controlli touch 2 giocatori">
-    <!-- PLAYER 1 (sinistra): D-Pad + F G -->
+  <div id="touch-controls" aria-label="Controlli arcade 2 giocatori">
+    <!-- PLAYER 1 (sinistra): Joystick + Salto / F G -->
     <div class="player-pad p1-pad" aria-label="Player 1">
       <div class="dpad">
-        <button type="button" data-action="P1_UP" class="d-up" aria-label="P1 Su">W</button>
-        <button type="button" data-action="P1_LEFT" class="d-left" aria-label="P1 Sinistra">A</button>
-        <button type="button" data-action="P1_RIGHT" class="d-right" aria-label="P1 Destra">D</button>
-        <button type="button" data-action="P1_DOWN" class="d-down" aria-label="P1 Giù">S</button>
+        <div class="stick-ball" aria-hidden="true"></div>
+        <button type="button" data-action="P1_LEFT" aria-label="P1 Sinistra">A</button>
+        <button type="button" data-action="P1_RIGHT" aria-label="P1 Destra">D</button>
       </div>
       <div class="action-cluster">
-        <button type="button" data-action="P1_ATK1" aria-label="P1 Azione 1">F</button>
-        <button type="button" data-action="P1_ATK2" aria-label="P1 Azione 2">G</button>
+        <button type="button" data-action="P1_UP" class="btn-arcade btn-jump" aria-label="P1 Salto">W</button>
+        <button type="button" data-action="P1_ATK1" class="btn-arcade btn-atk1" aria-label="P1 Attacco A">F</button>
+        <button type="button" data-action="P1_ATK2" class="btn-arcade btn-atk2" aria-label="P1 Attacco B">G</button>
       </div>
     </div>
 
-    <!-- Centro rapido per menu / conferma -->
+    <!-- Centro: tasto START / ENTER -->
     <div class="center-controls">
-      <button type="button" data-action="UI_CONFIRM" aria-label="Conferma">ENTER</button>
+      <button type="button" data-action="UI_CONFIRM" class="btn-start" aria-label="Conferma">ENTER</button>
     </div>
 
-    <!-- PLAYER 2 (destra): K L + D-Pad -->
+    <!-- PLAYER 2 (destra): Salto / K L + Joystick -->
     <div class="player-pad p2-pad" aria-label="Player 2">
       <div class="action-cluster">
-        <button type="button" data-action="P2_ATK1" aria-label="P2 Azione 1">K</button>
-        <button type="button" data-action="P2_ATK2" aria-label="P2 Azione 2">L</button>
+        <button type="button" data-action="P2_UP" class="btn-arcade btn-jump" aria-label="P2 Salto">↑</button>
+        <button type="button" data-action="P2_ATK1" class="btn-arcade btn-atk1" aria-label="P2 Attacco A">K</button>
+        <button type="button" data-action="P2_ATK2" class="btn-arcade btn-atk2" aria-label="P2 Attacco B">L</button>
       </div>
       <div class="dpad">
-        <button type="button" data-action="P2_UP" class="d-up" aria-label="P2 Su">↑</button>
-        <button type="button" data-action="P2_LEFT" class="d-left" aria-label="P2 Sinistra">←</button>
-        <button type="button" data-action="P2_RIGHT" class="d-right" aria-label="P2 Destra">→</button>
-        <button type="button" data-action="P2_DOWN" class="d-down" aria-label="P2 Giù">↓</button>
+        <div class="stick-ball" aria-hidden="true"></div>
+        <button type="button" data-action="P2_LEFT" aria-label="P2 Sinistra">←</button>
+        <button type="button" data-action="P2_RIGHT" aria-label="P2 Destra">→</button>
       </div>
     </div>
+  </div>
+
+  <!-- Marquee arcade dei livelli -->
+  <div id="level-marquee" aria-live="polite">
+    <span class="marquee-dot">●</span>
+    <span id="level-marquee-text">STAGE 1 — X-MAS ZOMBIE NIGHTMARE 2026</span>
+    <span class="marquee-dot">●</span>
   </div>
 
   <div id="rotate-notice" role="status" aria-live="polite">
