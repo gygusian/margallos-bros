@@ -20,7 +20,8 @@ import {
   drawZombie,
   updateDetachedParts,
   detachZombieParts,
-  updateZombieBehaviors
+  updateZombieBehaviors,
+  spawnEpicVomitStream
 } from "../graphics/ZombieGen.js";
 import { Player } from "../entities/Player.js";
 import {
@@ -49,7 +50,72 @@ const CREATURE_LABELS = {
   walkerAbomination: "STALKER"
 };
 
-// Bootstrap nuovi moduli (registri, input unificato, camera, audio/commentary)
+function isPlayableCharacter(ch) {
+  if (!ch) return false;
+  const id = String(ch.id || "").toLowerCase();
+  const name = String(ch.name || "").toLowerCase();
+  return (
+    id === "norppakid" ||
+    id === "norppa_kid" ||
+    id === "gygucyfer" ||
+    name.includes("norppa") ||
+    name.includes("gygucyfer")
+  );
+}
+
+function createMicroSfx() {
+  let audioCtx = null;
+  const lastAt = Object.create(null);
+
+  const unlock = () => {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+    } catch (_) {}
+  };
+
+  const tone = (key, minGapMs, freqStart, freqEnd, dur, type = "triangle", gainPeak = 0.035) => {
+    const now = performance.now();
+    if (now - (lastAt[key] || 0) < minGapMs) return;
+    lastAt[key] = now;
+    try {
+      if (!audioCtx || audioCtx.state !== "running") return;
+      const t = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, t);
+      if (freqEnd !== freqStart) osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), t + dur);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(gainPeak, t + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.01);
+    } catch (_) {}
+  };
+
+  return {
+    unlock,
+    jump: () => tone("jump", 85, 290, 520, 0.065, "square", 0.022),
+    flutter: () => tone("flutter", 95, 420, 660, 0.055, "sine", 0.024),
+    shoryuken: () => tone("shoryuken", 140, 260, 820, 0.14, "sawtooth", 0.028),
+    punch: () => tone("punch", 70, 210, 110, 0.05, "triangle", 0.03),
+    headbutt: () => tone("headbutt", 80, 240, 125, 0.055, "square", 0.024),
+    kick: () => tone("kick", 85, 190, 75, 0.07, "triangle", 0.035),
+    shove: () => tone("shove", 90, 150, 65, 0.075, "sine", 0.035),
+    throw: () => tone("throw", 85, 360, 180, 0.06, "triangle", 0.025),
+    hit: () => tone("hit", 65, 175, 62, 0.065, "square", 0.026),
+    warp: () => tone("warp", 130, 540, 920, 0.06, "sine", 0.02),
+    powerup: () => tone("powerup", 180, 440, 880, 0.13, "triangle", 0.03)
+  };
+}
+
+const sfx = createMicroSfx();
+
 const { gameCtx: bootCtx, soundBank, commentary } = createGameBootstrap({
   persona: "gialappa_late_night"
 });
@@ -72,7 +138,7 @@ if (new URLSearchParams(location.search).get("touch") === "1") {
 }
 
 const background = new BackgroundGen(W, H, GROUND_Y);
-const weather = new WeatherGen(W, H);
+const weather = new WeatherGen(W, H, { groundY: GROUND_Y });
 
 let state = "title";
 let modePlayers = 1;
@@ -86,7 +152,7 @@ let lastDt = 1 / 60;
 let lastErrLogTime = 0;
 let zombieSpawnTimer = 2.6;
 let foodSpawnTimer = 8.5;
-let starSpawnTimer = 14.0;
+let starSpawnTimer = 9.0;
 
 let arena = {
   wallLeft: 18,
@@ -101,7 +167,7 @@ let vinylDiscs = [];
 let vomitBlobs = [];
 let projectiles = [];
 let foodPickups = [];
-let starPickup = null;
+let starPickups = [];
 let players = [];
 let particles = [];
 
@@ -124,7 +190,15 @@ function logThrottledError(tag, err) {
 function updateWeather(dt) {
   try {
     if (typeof weather.update === "function") {
-      weather.update(dt, { state, worldTime, scrollSpeed });
+      weather.update(dt, {
+        state,
+        worldTime,
+        scrollSpeed,
+        groundY: GROUND_Y,
+        platforms,
+        walls: arena?.walls || [],
+        players
+      });
     }
   } catch (err) {
     logThrottledError("weather.update error:", err);
@@ -171,6 +245,7 @@ function killOrCarcassZombie(index, killerPlayer, points = 60, partsCount = 2) {
     recordCreatureKill(killerPlayer, z);
   }
   detachZombieParts(z, gameCtx, partsCount);
+  sfx.hit();
   gameCtx.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, z.coreColor || "#74c256", 8);
 
   if (!z.isCarcass) {
@@ -203,6 +278,7 @@ const gameCtx = {
   GRAVITY,
   soundBank,
   commentary,
+  sfx,
   registries: bootCtx.registries,
   get scrollSpeed() { return scrollSpeed; },
   get platforms() { return platforms; },
@@ -227,15 +303,18 @@ const gameCtx = {
     }
   },
 
-  spawnVomitBarrage(sourceZombie, count = 6, zombieEggCount = 1) {
+  spawnVomitBarrage(sourceZombie, count = 7, zombieEggCount = 1) {
     const cap = getCurrentZombieCap();
     if (zombies.length >= cap) return;
 
     const baseDir = (sourceZombie.vx ?? -1) >= 0 ? 1 : -1;
-    const originX = sourceZombie.x + sourceZombie.coreW / 2;
-    const originY = sourceZombie.y + sourceZombie.coreH / 2;
+    const originX = sourceZombie.x + sourceZombie.coreW / 2 + baseDir * 5;
+    const originY = sourceZombie.y + sourceZombie.coreH / 2 + 2;
 
-    this.spawnBurst(originX, originY, "#74c256", 7);
+    sourceZombie.vomitJetTimer = Math.max(sourceZombie.vomitJetTimer || 0, 0.65);
+    sourceZombie.vomitHeadLift = Math.max(sourceZombie.vomitHeadLift || 0, 0.65);
+    sourceZombie.vomitJetDir = baseDir;
+    sourceZombie.vomitJetSeed = worldTime + Math.random() * 10;
 
     const availableSlots = Math.max(0, cap - zombies.length);
     const eggsToSpawn = Math.min(zombieEggCount, availableSlots, 2);
@@ -243,17 +322,21 @@ const gameCtx = {
     for (let i = 0; i < count; i++) {
       if (vomitBlobs.length >= MAX_VOMIT_BLOBS) vomitBlobs.shift();
       const t = count === 1 ? 0.5 : i / (count - 1);
-      const spread = -0.75 + t * 1.5;
-      const speed = 62 + Math.random() * 34;
+      const fanAngle = -0.95 + t * 0.72 + (Math.random() - 0.5) * 0.18;
+      const speed = 78 + Math.random() * 68;
+      const isEgg = i < eggsToSpawn;
       vomitBlobs.push({
         x: originX,
         y: originY,
-        vx: Math.cos(spread) * speed * baseDir,
-        vy: Math.sin(spread) * speed - 30,
-        r: 3.5,
-        color: i < eggsToSpawn ? "#6ed6e0" : "#74c256",
-        life: 3.0,
-        hatchesIntoZombie: i < eggsToSpawn
+        vx: Math.cos(fanAngle) * speed * baseDir,
+        vy: Math.sin(fanAngle) * speed - 25,
+        r: isEgg ? 5.2 : 4.6 + Math.random() * 2.2,
+        w: isEgg ? 9 : 10,
+        h: isEgg ? 8 : 7,
+        color: isEgg ? "#6ed6e0" : "#74ff42",
+        life: 4.6,
+        hatchesIntoZombie: isEgg,
+        grounded: false
       });
     }
   },
@@ -322,6 +405,7 @@ const gameCtx = {
         other.vy = -80;
         other.launchedBySlot = attacker.slot;
         other.launchTimer = 1.2;
+        sfx.shove();
         if (other.invuln <= 0) {
           other.hp = Math.max(0, other.hp - PLAYER_VS_PLAYER_DAMAGE);
           other.invuln = 0.25;
@@ -419,6 +503,7 @@ function insideRect(pt, r) {
 }
 
 canvas.addEventListener("pointerdown", (e) => {
+  sfx.unlock();
   const pt = getCanvasCoords(e.clientX, e.clientY);
 
   if (state === "playing" && insideRect(pt, wakeUpBtnRect)) {
@@ -438,21 +523,25 @@ canvas.addEventListener("pointerdown", (e) => {
 function handleActions() {
   if (state === "title") {
     if (input.justPressed("P1_LEFT") || input.justPressed("P1_RIGHT") || input.justPressed("P2_LEFT") || input.justPressed("P2_RIGHT")) {
+      sfx.unlock();
       modePlayers = modePlayers === 1 ? 2 : 1;
     }
     if (input.justPressed("MODE_1P")) {
+      sfx.unlock();
       modePlayers = 1;
       selectTurn = 1;
       state = "select";
       return;
     }
     if (input.justPressed("MODE_2P") || input.justPressed("P2_ATK1")) {
+      sfx.unlock();
       modePlayers = 2;
       selectTurn = 1;
       state = "select";
       return;
     }
     if (input.justPressed("UI_CONFIRM") || input.justPressed("P1_ATK1")) {
+      sfx.unlock();
       selectTurn = 1;
       state = "select";
     }
@@ -474,7 +563,7 @@ function handleActions() {
       if (left)  p1Index = move(p1Index, -1);
       if (down)  p1Index = move(p1Index, 4);
       if (up)    p1Index = move(p1Index, -4);
-      if (confirm) {
+      if (confirm && isPlayableCharacter(CHARACTERS[p1Index])) {
         if (modePlayers === 2) selectTurn = 2;
         else startGame();
       }
@@ -483,7 +572,7 @@ function handleActions() {
       if (left)  p2Index = move(p2Index, -1);
       if (down)  p2Index = move(p2Index, 4);
       if (up)    p2Index = move(p2Index, -4);
-      if (confirm) startGame();
+      if (confirm && isPlayableCharacter(CHARACTERS[p2Index])) startGame();
     }
     return;
   }
@@ -514,18 +603,34 @@ function handleActions() {
     const p2 = players[1];
 
     if (p1?.alive) {
-      if (input.justPressed("P1_UP") || (modePlayers === 1 && (input.justPressed("P2_UP") || input.justPressed("UI_CONFIRM")))) {
+      if (input.justPressed("P1_UP") || (modePlayers === 1 && input.justPressed("P2_UP"))) {
+        sfx.unlock();
         p1.triggerJump(gameCtx);
       }
-      if (input.justPressed("P1_ATK1")) p1.triggerAttack1(gameCtx);
-      if (input.justPressed("P1_ATK2")) p1.startAttack2();
+      if (input.justPressed("P1_ATK1")) {
+        sfx.unlock();
+        p1.triggerAttack1(gameCtx);
+      }
+      if (input.justPressed("P1_ATK2")) {
+        sfx.unlock();
+        p1.startAttack2();
+      }
       if (input.justReleased("P1_ATK2")) p1.releaseAttack2(gameCtx);
     }
 
     if (modePlayers === 2 && p2?.alive) {
-      if (input.justPressed("P2_UP")) p2.triggerJump(gameCtx);
-      if (input.justPressed("P2_ATK1")) p2.triggerAttack1(gameCtx);
-      if (input.justPressed("P2_ATK2")) p2.startAttack2();
+      if (input.justPressed("P2_UP")) {
+        sfx.unlock();
+        p2.triggerJump(gameCtx);
+      }
+      if (input.justPressed("P2_ATK1")) {
+        sfx.unlock();
+        p2.triggerAttack1(gameCtx);
+      }
+      if (input.justPressed("P2_ATK2")) {
+        sfx.unlock();
+        p2.startAttack2();
+      }
       if (input.justReleased("P2_ATK2")) p2.releaseAttack2(gameCtx);
     }
     return;
@@ -561,12 +666,13 @@ function buildMazeArena() {
 }
 
 function startGame() {
+  sfx.unlock();
   state = "playing";
   worldTime = 0;
   scrollSpeed = 0;
   zombieSpawnTimer = 2.6;
   foodSpawnTimer = 8.5;
-  starSpawnTimer = 14.0;
+  starSpawnTimer = 9.0;
 
   background.randomizeTheme();
   buildMazeArena();
@@ -580,7 +686,7 @@ function startGame() {
   vomitBlobs = [];
   projectiles = [];
   foodPickups = [];
-  starPickup = null;
+  starPickups = [];
   particles = [];
 
   const isMirror = modePlayers === 2 && p1Index === p2Index;
@@ -615,8 +721,25 @@ function getPlayerInput(slot) {
   };
 }
 
-function resolveEntityMazeCollisions(ent) {
-  ent.x = Math.max(arena.wallLeft, Math.min(arena.wallRight - ent.w, ent.x));
+function applyPlayerScreenWarp(p) {
+  if (!p) return;
+  const centerY = p.y + p.h / 2;
+
+  if (p.x + p.w < 0) {
+    p.x = W - 1;
+    sfx.warp();
+    gameCtx.spawnBurst(W - 4, centerY, "#6ed6e0", 5);
+  } else if (p.x > W) {
+    p.x = -p.w + 1;
+    sfx.warp();
+    gameCtx.spawnBurst(4, centerY, "#6ed6e0", 5);
+  }
+}
+
+function resolveEntityMazeCollisions(ent, isPlayer = false) {
+  if (!isPlayer) {
+    ent.x = Math.max(arena.wallLeft, Math.min(arena.wallRight - ent.w, ent.x));
+  }
   if (ent.y + ent.h > GROUND_Y) {
     ent.y = GROUND_Y - ent.h;
     if (ent.vy > 0) ent.vy = 0;
@@ -651,13 +774,21 @@ function resolveEntityMazeCollisions(ent) {
 }
 
 function spawnStarPickup() {
-  starPickup = {
+  if (starPickups.length >= 2) return;
+  const hasStar = starPickups.some((s) => s.kind === "star");
+  const hasBonus = starPickups.some((s) => s.kind === "bonus");
+  const kind = !hasStar && !hasBonus
+    ? (Math.random() < 0.55 ? "star" : "bonus")
+    : !hasStar ? "star" : "bonus";
+
+  starPickups.push({
+    kind,
     x: 150 + Math.random() * (W - 220),
     y: GROUND_Y - 70 - Math.random() * 55,
     vx: (Math.random() > 0.5 ? 1 : -1) * 32,
     vy: -20,
     life: 14.0
-  };
+  });
 }
 
 function spawnFoodPickup() {
@@ -692,7 +823,7 @@ function updateThrownEntities(dt) {
       te.x += te.vx * dt;
       te.y += te.vy * dt;
       te.vy += GRAVITY * 0.65 * dt;
-      resolveEntityMazeCollisions(te);
+      resolveEntityMazeCollisions(te, false);
 
       for (let j = zombies.length - 1; j >= 0; j--) {
         const z = zombies[j];
@@ -703,6 +834,7 @@ function updateThrownEntities(dt) {
             recordCreatureKill(te.thrownByPlayer, z);
           }
           detachZombieParts(z, gameCtx, 2);
+          sfx.hit();
           gameCtx.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, z.coreColor, 8);
           zombies.splice(j, 1);
         }
@@ -712,6 +844,7 @@ function updateThrownEntities(dt) {
         if (!p.alive || p === te.thrownByPlayer) continue;
         if (te.x < p.x + p.w && te.x + te.w > p.x && te.y < p.y + p.h && te.y + te.h > p.y) {
           p.vx += Math.sign(te.vx || 1) * 90;
+          sfx.shove();
           if (p.invuln <= 0) {
             p.hp = Math.max(0, p.hp - PLAYER_VS_PLAYER_DAMAGE);
             p.invuln = 0.35;
@@ -737,23 +870,34 @@ function updateVomitBlobs(dt) {
   const cap = getCurrentZombieCap();
   for (let i = vomitBlobs.length - 1; i >= 0; i--) {
     const vb = vomitBlobs[i];
-    vb.x += vb.vx * dt;
-    vb.y += vb.vy * dt;
-    vb.vy += GRAVITY * 0.32 * dt;
     vb.life -= dt;
 
-    if (vb.x < arena.wallLeft || vb.x > arena.wallRight) {
-      vb.vx *= -0.7;
-      vb.x = Math.max(arena.wallLeft + 2, Math.min(arena.wallRight - 2, vb.x));
+    if (!vb.grounded) {
+      vb.x += vb.vx * dt;
+      vb.y += vb.vy * dt;
+      vb.vy += GRAVITY * 0.38 * dt;
+
+      if (vb.x < arena.wallLeft) {
+        vb.vx = Math.abs(vb.vx) * 0.7;
+        vb.x = arena.wallLeft + 2;
+      } else if (vb.x > arena.wallRight - (vb.w || 10)) {
+        vb.vx = -Math.abs(vb.vx) * 0.7;
+        vb.x = arena.wallRight - (vb.w || 10) - 2;
+      }
+    } else {
+      vb.vx *= Math.pow(0.05, dt);
     }
 
     let hitPlayer = false;
+    const hitW = vb.w || 10;
+    const hitH = vb.h || 7;
     for (const p of players) {
       if (!p.alive || p.invuln > 0) continue;
-      if (vb.x > p.x - 2 && vb.x < p.x + p.w + 2 && vb.y > p.y - 2 && vb.y < p.y + p.h + 2) {
-        p.hp = Math.max(0, p.hp - 9);
-        p.invuln = 0.7;
-        gameCtx.spawnBurst(vb.x, vb.y, "#74c256", 5);
+      if (vb.x < p.x + p.w + 2 && vb.x + hitW > p.x - 2 && vb.y < p.y + p.h + 2 && vb.y + hitH > p.y - 2) {
+        p.hp = Math.max(0, p.hp - (vb.grounded ? 6 : 10));
+        p.invuln = 0.65;
+        sfx.hit();
+        gameCtx.spawnBurst(vb.x + hitW / 2, vb.y + hitH / 2, "#74ff42", 6);
         if (p.hp <= 0) p.alive = false;
         hitPlayer = true;
         break;
@@ -764,7 +908,9 @@ function updateVomitBlobs(dt) {
       continue;
     }
 
-    if (vb.y + vb.r >= GROUND_Y || vb.life <= 0) {
+    if (!vb.grounded && vb.y + hitH >= GROUND_Y) {
+      vb.y = GROUND_Y - hitH;
+      vb.vy = 0;
       if (vb.hatchesIntoZombie && zombies.length < cap) {
         const hatched = spawnZombie(W, GROUND_Y, platforms, arena, worldTime, zombies);
         hatched.x = Math.max(arena.wallLeft + 10, Math.min(arena.wallRight - 24, vb.x));
@@ -773,10 +919,16 @@ function updateVomitBlobs(dt) {
         hatched.emergingTimer = 0.9;
         hatched.emergingMaxTimer = 0.9;
         zombies.push(hatched);
-        gameCtx.spawnBurst(vb.x, GROUND_Y - 2, "#6ed6e0", 6);
-      } else {
-        gameCtx.spawnBurst(vb.x, Math.min(vb.y, GROUND_Y), "#74c256", 3);
+        gameCtx.spawnBurst(vb.x, GROUND_Y - 2, "#6ed6e0", 7);
+        vomitBlobs.splice(i, 1);
+        continue;
       }
+      vb.grounded = true;
+      vb.life = Math.min(vb.life, 2.6);
+      gameCtx.spawnBurst(vb.x + hitW / 2, GROUND_Y - 1, "#74ff42", 4);
+    }
+
+    if (vb.life <= 0) {
       vomitBlobs.splice(i, 1);
     }
   }
@@ -802,10 +954,10 @@ function updatePlaying(dt) {
     spawnFoodPickup();
   }
 
-  if (!starPickup) {
+  if (starPickups.length < 2) {
     starSpawnTimer -= dt;
     if (starSpawnTimer <= 0) {
-      starSpawnTimer = 14.0 + Math.random() * 7.0;
+      starSpawnTimer = 11.0 + Math.random() * 6.0;
       spawnStarPickup();
     }
   }
@@ -815,8 +967,9 @@ function updatePlaying(dt) {
     p.update(dt, getPlayerInput(p.slot), gameCtx);
     const isNorppaSeal = p.char.id === "norppaKid" && (p.bonusTimer || 0) > 0;
     if (!isNorppaSeal) {
-      resolveEntityMazeCollisions(p);
+      resolveEntityMazeCollisions(p, true);
     }
+    applyPlayerScreenWarp(p);
     if (p.launchTimer > 0) {
       p.launchTimer = Math.max(0, p.launchTimer - dt);
       if (p.launchTimer === 0) p.launchedBySlot = null;
@@ -827,44 +980,55 @@ function updatePlaying(dt) {
   updateThrownEntities(dt);
   updateVomitBlobs(dt);
 
-  if (starPickup) {
-    starPickup.life -= dt;
+  for (let i = starPickups.length - 1; i >= 0; i--) {
+    const s = starPickups[i];
+    s.life -= dt;
     let fleeX = 0;
     let fleeY = 0;
     for (const p of players) {
       if (!p.alive) continue;
-      const dx = starPickup.x - (p.x + p.w / 2);
-      const dy = starPickup.y - (p.y + p.h / 2);
+      const dx = s.x - (p.x + p.w / 2);
+      const dy = s.y - (p.y + p.h / 2);
       const dist = Math.hypot(dx, dy);
       if (dist < 62 && dist > 1) {
         fleeX += (dx / dist) * 70;
         fleeY += (dy / dist) * 58;
       }
     }
-    starPickup.vx += (fleeX - starPickup.vx) * Math.min(1, dt * 4);
-    starPickup.vy += (fleeY + Math.sin(worldTime * 5) * 20 - starPickup.vy) * Math.min(1, dt * 4);
-    starPickup.x += starPickup.vx * dt;
-    starPickup.y += starPickup.vy * dt;
-    starPickup.x = Math.max(arena.wallLeft + 8, Math.min(arena.wallRight - 14, starPickup.x));
-    starPickup.y = Math.max(30, Math.min(GROUND_Y - 18, starPickup.y));
+    s.vx += (fleeX - s.vx) * Math.min(1, dt * 4);
+    s.vy += (fleeY + Math.sin(worldTime * 5) * 20 - s.vy) * Math.min(1, dt * 4);
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    s.x = Math.max(arena.wallLeft + 8, Math.min(arena.wallRight - 14, s.x));
+    s.y = Math.max(30, Math.min(GROUND_Y - 18, s.y));
 
+    let collected = false;
     for (const p of players) {
       if (!p.alive) continue;
-      if (p.x < starPickup.x + 8 && p.x + p.w > starPickup.x && p.y < starPickup.y + 8 && p.y + p.h > starPickup.y) {
-        if (p.ability?.onStarActivate) p.ability.onStarActivate(p, gameCtx);
-        else {
-          p.starTimer = 5.5;
-          p.invuln = 5.5;
-        }
-        if (p.hp >= p.maxHp && p.ability?.onBonusActivate) {
-          p.ability.onBonusActivate(p, gameCtx);
+      if (p.x < s.x + 8 && p.x + p.w > s.x && p.y < s.y + 8 && p.y + p.h > s.y) {
+        if (s.kind === "bonus") {
+          if (p.ability?.onBonusActivate) p.ability.onBonusActivate(p, gameCtx);
+          else {
+            p.bonusTimer = 8.0;
+            p.invuln = Math.max(p.invuln, 8.0);
+            sfx.powerup();
+          }
           p.score += 100;
+        } else {
+          if (p.ability?.onStarActivate) p.ability.onStarActivate(p, gameCtx);
+          else {
+            p.starTimer = 5.5;
+            p.invuln = 5.5;
+            sfx.powerup();
+          }
         }
-        starPickup = null;
+        collected = true;
         break;
       }
     }
-    if (starPickup && starPickup.life <= 0) starPickup = null;
+    if (collected || s.life <= 0) {
+      starPickups.splice(i, 1);
+    }
   }
 
   for (let i = foodPickups.length - 1; i >= 0; i--) {
@@ -903,7 +1067,7 @@ function updatePlaying(dt) {
       z.vy += GRAVITY * gravMult * dt;
       z.x += z.vx * dt;
       z.y += z.vy * dt;
-      resolveEntityMazeCollisions(z);
+      resolveEntityMazeCollisions(z, false);
 
       if (z.y + z.h >= GROUND_Y) {
         z.y = GROUND_Y - z.h;
@@ -941,6 +1105,7 @@ function updatePlaying(dt) {
           if (z.x < otherP.x + otherP.w && z.x + z.w > otherP.x && z.y < otherP.y + otherP.h && z.y + z.h > otherP.y) {
             otherP.vx += Math.sign(z.vx || 1) * 115;
             otherP.vy = Math.min(otherP.vy, -75);
+            sfx.shove();
             if (otherP.invuln <= 0) {
               const smallCarcassDamage = Math.max(2, Math.round(PLAYER_VS_PLAYER_DAMAGE * 0.35));
               otherP.hp = Math.max(0, otherP.hp - smallCarcassDamage);
@@ -976,12 +1141,13 @@ function updatePlaying(dt) {
       z.x += z.vx * dt;
       z.y += z.vy * dt;
       z.vy += GRAVITY * 0.65 * dt;
-      resolveEntityMazeCollisions(z);
+      resolveEntityMazeCollisions(z, false);
 
       for (const p of players) {
         if (!p.alive || p === z.kickedByPlayer) continue;
         if (z.x < p.x + p.w && z.x + z.w > p.x && z.y < p.y + p.h && z.y + z.h > p.y) {
           p.vx += Math.sign(z.vx || 1) * 95;
+          sfx.shove();
           if (p.invuln <= 0) {
             p.hp = Math.max(0, p.hp - PLAYER_VS_PLAYER_DAMAGE);
             p.invuln = 0.35;
@@ -1047,14 +1213,15 @@ function updatePlaying(dt) {
       if (z.archetype === "spitter" && projectiles.length < MAX_PROJECTILES) {
         z.spitCooldown -= dt;
         if (z.spitCooldown <= 0 && z.x > arena.wallLeft + 20 && z.x < arena.wallRight - 20) {
-          z.spitCooldown = 4.4 + Math.random() * 2.5;
+          z.spitCooldown = 7.5 + Math.random() * 4.5;
+          spawnEpicVomitStream(z, gameCtx, worldTime);
           const dir = z.vx >= 0 ? 1 : -1;
           projectiles.push({
             x: z.x + z.w / 2,
             y: z.y + 4,
             vx: dir * 75,
             vy: -14,
-            color: "#74c256"
+            color: "#74ff42"
           });
         }
       }
@@ -1076,6 +1243,7 @@ function updatePlaying(dt) {
             p.hp = Math.max(0, p.hp - (ZOMBIE_CONTACT_DAMAGE + extraTrapBonus));
             p.invuln = 0.9;
             p.launchTimer = 0;
+            sfx.hit();
             gameCtx.spawnBurst(p.x + p.w / 2, p.y + p.h / 2, "#e83a48", 6);
             if (p.hp <= 0) p.alive = false;
           }
@@ -1093,6 +1261,7 @@ function updatePlaying(dt) {
             p.hp = Math.max(0, p.hp - (ZOMBIE_CONTACT_DAMAGE + extraTrapBonus));
             p.invuln = 0.9;
             p.launchTimer = 0;
+            sfx.hit();
             gameCtx.spawnBurst(p.x + p.w / 2, p.y + p.h / 2, "#e83a48", 6);
             if (p.hp <= 0) p.alive = false;
           }
@@ -1112,6 +1281,7 @@ function updatePlaying(dt) {
       if (pr.x > p.x && pr.x < p.x + p.w && pr.y > p.y && pr.y < p.y + p.h) {
         p.hp = Math.max(0, p.hp - 10);
         p.invuln = 0.7;
+        sfx.hit();
         projectiles.splice(i, 1);
         if (p.hp <= 0) p.alive = false;
         break;
@@ -1153,6 +1323,29 @@ function drawStarShape(ctx, cx, cy, spikes, outerRadius, innerRadius, fillStyle)
   ctx.restore();
 }
 
+function drawRoosterHeadIcon(ctx, x, y, color = "#e83a48", scale = 4) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+
+  ctx.fillStyle = color;
+  // Cresta
+  ctx.fillRect(6, -14, 4, 4);
+  ctx.fillRect(10, -16, 4, 5);
+  ctx.fillRect(14, -13, 3, 4);
+  // Testa + collo stilizzato
+  ctx.fillRect(4, -10, 13, 9);
+  ctx.fillRect(2, -4, 11, 7);
+  // Becco
+  ctx.fillRect(17, -8, 5, 3);
+  // Bargiglio
+  ctx.fillRect(14, -4, 3, 5);
+  // Occhio negativo
+  ctx.fillStyle = "#0c0e16";
+  ctx.fillRect(13, -8, 2, 2);
+  ctx.restore();
+}
+
 function drawTitle() {
   background.draw(ctx, worldTime);
   drawWeather();
@@ -1160,7 +1353,16 @@ function drawTitle() {
   ctx.textAlign = "center";
   ctx.fillStyle = "#e83a48";
   ctx.font = "bold 25px monospace";
-  ctx.fillText("MARGALLO'S BROS", W / 2, 74);
+  const titleText = "MARGALLO'S BROS";
+  const titleX = W / 2 + 42;
+  const titleY = 74;
+  ctx.fillText(titleText, titleX, titleY);
+
+  const titleW = ctx.measureText(titleText).width;
+  const roosterScale = 4;
+  const roosterW = 22 * roosterScale;
+  const roosterX = Math.max(6, titleX - titleW / 2 - roosterW - 14);
+  drawRoosterHeadIcon(ctx, roosterX, titleY + 12, "#e83a48", roosterScale);
 
   ctx.fillStyle = "#f4c24e";
   ctx.font = "bold 12px monospace";
@@ -1205,10 +1407,11 @@ function drawSelect() {
     const x = startX + col * (cardW + 8);
     const y = startY + row * (cardH + 10);
 
+    const playable = isPlayableCharacter(ch);
     const isP1 = idx === p1Index;
     const isP2 = modePlayers === 2 && idx === p2Index;
 
-    ctx.fillStyle = "#161f30";
+    ctx.fillStyle = playable ? "#161f30" : "#101520";
     ctx.fillRect(x, y, cardW, cardH);
 
     if (isP1 || isP2) {
@@ -1237,52 +1440,33 @@ function drawSelect() {
       ctx.fillStyle = "#6ed6e0";
       ctx.fillText("P2", x + cardW - 12, y + 12);
     }
+
+    if (!playable) {
+      ctx.fillStyle = "rgba(12, 14, 22, 0.72)";
+      ctx.fillRect(x, y, cardW, cardH);
+      ctx.fillStyle = "#9e1c2a";
+      ctx.fillRect(x + 6, y + cardH / 2 - 8, cardW - 12, 16);
+      ctx.strokeStyle = "#e83a48";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 6, y + cardH / 2 - 8, cardW - 12, 16);
+      ctx.fillStyle = "#ff4d5a";
+      ctx.font = "bold 9px monospace";
+      ctx.fillText("COMING SOON", x + cardW / 2, y + cardH / 2 + 3);
+    }
   });
 }
 
 function drawArenaBorders() {
-  ctx.fillStyle = "#18202c";
-  ctx.fillRect(0, 0, arena.wallLeft, GROUND_Y);
-  ctx.fillRect(arena.wallRight, 0, W - arena.wallRight, GROUND_Y);
+  // Bordi laterali rimossi per la demo: resta il warp libero per i player.
 }
 
 function drawPlaying() {
   background.draw(ctx, worldTime);
+
   camera.apply(ctx);
   drawArenaBorders();
 
-  for (const f of foodPickups) {
-    drawFoodItem(ctx, f.item, f.x, f.y, worldTime);
-  }
-
-  if (starPickup) {
-    drawStarShape(ctx, Math.round(starPickup.x + 4), Math.round(starPickup.y + 4), 5, 6, 2.6, "#f4c24e");
-  }
-
-  for (const z of zombies) {
-    safeDrawZombie(z, true);
-  }
-
-  for (const te of thrownEntities) {
-    if (te.isZombie) {
-      safeDrawZombie(te, true);
-    }
-  }
-
-  drawGygucyferProjectiles(ctx, gameCtx);
-
-  for (const vb of vomitBlobs) {
-    ctx.fillStyle = vb.color;
-    ctx.beginPath();
-    ctx.arc(Math.round(vb.x), Math.round(vb.y), vb.r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  for (const pr of projectiles) {
-    ctx.fillStyle = pr.color;
-    ctx.fillRect(Math.round(pr.x), Math.round(pr.y), 4, 4);
-  }
-
+  // 1. Player dietro la neve
   for (const p of players) {
     ctx.save();
     try {
@@ -1293,20 +1477,69 @@ function drawPlaying() {
       ctx.fillRect(Math.round(p.x), Math.round(p.y), p.w, p.h);
     }
     ctx.restore();
+  }
 
+  camera.reset(ctx);
+
+  // 2. Meteo sopra i player (ma sotto zombie e vomito)
+  drawWeather();
+
+  camera.apply(ctx);
+
+  for (const f of foodPickups) {
+    drawFoodItem(ctx, f.item, f.x, f.y, worldTime);
+  }
+
+  // Stelle gialla (Star) e blu (Bonus)
+  for (const s of starPickups) {
+    const color = s.kind === "bonus" ? "#38bdf8" : "#f4c24e";
+    drawStarShape(ctx, Math.round(s.x + 4), Math.round(s.y + 4), 5, 6, 2.6, color);
+  }
+
+  // Blob/residui di vomito: quadrato pieno senza doppio bordo
+  for (const vb of vomitBlobs) {
+    const bw = Math.round(vb.w || 10);
+    const bh = Math.round(vb.h || 7);
+    const bx = Math.round(vb.x);
+    const by = Math.round(vb.y);
+
+    ctx.fillStyle = vb.hatchesIntoZombie ? "#6ed6e0" : "#74ff42";
+    ctx.fillRect(bx, by, bw, bh);
+  }
+
+  // 3. Zombie e carcasse in foreground sulla neve
+  for (const z of zombies) {
+    safeDrawZombie(z, true);
+  }
+
+  for (const te of thrownEntities) {
+    if (te.isZombie) {
+      safeDrawZombie(te, true);
+    }
+  }
+
+  for (const p of players) {
     if (p.grabbedEntity && p.grabbedEntity.isZombie) {
       safeDrawZombie(p.grabbedEntity, true);
     }
   }
 
+  drawGygucyferProjectiles(ctx, gameCtx);
+
+  for (const pr of projectiles) {
+    ctx.fillStyle = pr.color;
+    ctx.fillRect(Math.round(pr.x), Math.round(pr.y), 5, 5);
+  }
+
+  // Particelle originali (intatte)
   for (const pt of particles) {
     ctx.fillStyle = pt.color;
     ctx.fillRect(Math.round(pt.x), Math.round(pt.y), 2, 2);
   }
 
   camera.reset(ctx);
-  drawWeather();
 
+  // 4. HUD e WAKE UP sempre in cima
   ctx.textAlign = "left";
   players.forEach((p, idx) => {
     const x = idx === 0 ? 24 : W - 160;

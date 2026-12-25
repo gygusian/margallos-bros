@@ -1,6 +1,17 @@
 import { PLAYER_VS_PLAYER_DAMAGE } from "../config/foodItems.js";
 import { detachZombieParts, kickCarcass } from "../graphics/ZombieGen.js";
 
+function playMicroSfx(game, kind) {
+  const sb = game?.soundBank;
+  if (sb) {
+    if (kind === "jump" && typeof sb.playJump === "function") return sb.playJump();
+    if (kind === "hit" && typeof sb.playHit === "function") return sb.playHit();
+    if (kind === "kick" && typeof sb.playKick === "function") return sb.playKick();
+  }
+  const fn = game?.sfx?.[kind];
+  if (typeof fn === "function") fn();
+}
+
 function ensureState(player) {
   if (!player.custom || player.custom.spinAngle === undefined) {
     player.custom = {
@@ -94,7 +105,6 @@ function updateSealBonusMode(player, dt, input, game) {
   const surfaceY = findFloorOrBlockBelow(player, game);
 
   if (wall) {
-    // Stacco volontario SOLO se premi SU
     if (input.up) {
       const launchDir = -wall.dir;
       player.vx = launchDir * 115;
@@ -106,6 +116,7 @@ function updateSealBonusMode(player, dt, input, game) {
       st.sealIgnoreWallDir = wall.dir;
       st.sealDetachTimer = 0.24;
       player.grounded = false;
+      playMicroSfx(game, "jump");
     } else {
       st.sealWallDir = wall.dir;
       player.vx = wall.dir * 8;
@@ -122,7 +133,6 @@ function updateSealBonusMode(player, dt, input, game) {
       st.sealWallClimb = desiredClimb;
       player.vy = desiredClimb * climbSpeed;
 
-      // Arrivato in cima al muro: wrap pulito sopra il bordo e prosegue nella direzione del muro
       if (desiredClimb === -1 && player.y <= wall.top + 2) {
         const exitDir = wall.dir;
         player.y = wall.top - player.h;
@@ -138,7 +148,6 @@ function updateSealBonusMode(player, dt, input, game) {
         player.grounded = true;
       }
 
-      // Arrivato in fondo / bordo laterale: sgancio pulito sul pavimento nella direzione scelta
       if (desiredClimb === 1 && player.y + player.h >= wall.bottom - 2) {
         const exitDir = input.right ? 1 : input.left ? -1 : -wall.dir;
         player.y = wall.bottom - player.h;
@@ -216,6 +225,7 @@ function updateSealBonusMode(player, dt, input, game) {
       player.score += 75;
       recordKill(player, z);
       detachZombieParts(z, game, 2);
+      playMicroSfx(game, "hit");
       if (game?.spawnBurst) {
         game.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, "#7b52d6", 8);
       }
@@ -225,7 +235,9 @@ function updateSealBonusMode(player, dt, input, game) {
 
   for (const other of game.players || []) {
     if (other === player || !other.alive) continue;
+    const isStandingOnOther = player.vy >= 0 && Math.abs(player.y + player.h - other.y) <= 5;
     if (
+      !isStandingOnOther &&
       player.x - 2 < other.x + other.w &&
       player.x + player.w + 2 > other.x &&
       player.y - 2 < other.y + other.h &&
@@ -236,6 +248,7 @@ function updateSealBonusMode(player, dt, input, game) {
       other.vy = -190;
       other.launchedBySlot = player.slot;
       other.launchTimer = 1.8;
+      playMicroSfx(game, "shove");
       if (other.invuln <= 0) {
         other.hp = Math.max(0, other.hp - PLAYER_VS_PLAYER_DAMAGE);
         other.invuln = 0.4;
@@ -308,6 +321,7 @@ export const norppaKidAbility = {
 
   onZombieCrushed(player, zombie, game) {
     player.score += 65;
+    playMicroSfx(game, "hit");
     if ((player.bonusTimer || 0) <= 0) {
       player.vy = Math.min(player.vy, -145);
     }
@@ -319,7 +333,6 @@ export const norppaKidAbility = {
   onJump(player, game) {
     const st = ensureState(player);
 
-    // In modalità Foca il distacco avviene solo tenendo premuto SU
     if (player.bonusTimer > 0) {
       return true;
     }
@@ -328,14 +341,12 @@ export const norppaKidAbility = {
     const starBoost = player.starTimer > 0 ? 1.12 : 1.0;
 
     if (fromGround && !st.flipped) {
-      // Da terra e già a testa in su: primo salto resta a testa in su
       st.flipped = false;
       st.spinAngle = 0;
       st.jumpToggleCount = 1;
       player.vy = -220 * starBoost;
       player.grounded = false;
     } else {
-      // Se era a testa in giù a terra oppure in aria: alterna
       st.flipped = !st.flipped;
       st.spinAngle = st.flipped ? Math.PI : 0;
       st.jumpToggleCount += 1;
@@ -347,6 +358,7 @@ export const norppaKidAbility = {
       player.grounded = false;
     }
 
+    playMicroSfx(game, "jump");
     if (game?.spawnBurst) {
       game.spawnBurst(player.x + player.w / 2, player.y + player.h, "#eef6ff", 4);
     }
@@ -380,9 +392,19 @@ export const norppaKidAbility = {
     st.sealWallClimb = 0;
     st.sealDetachTimer = 0;
     st.sealIgnoreWallDir = 0;
-
-    // Conserva la posa capovolta se atterra a testa in giù
     st.spinAngle = st.flipped ? Math.PI : 0;
+
+    // Permette a Norppa Kid di permanere/camminare sopra la testa di Gygucyfer (o altro player)
+    for (const other of game.players || []) {
+      if (other === player || !other.alive) continue;
+      const horizOverlap = player.x + player.w > other.x + 2 && player.x < other.x + other.w - 2;
+      if (horizOverlap && player.vy >= 0 && Math.abs(player.y + player.h - other.y) <= 5) {
+        player.y = other.y - player.h;
+        player.vy = 0;
+        player.grounded = true;
+        st.jumpToggleCount = 0;
+      }
+    }
 
     return false;
   },
@@ -397,6 +419,7 @@ export const norppaKidAbility = {
 
     player.vx = player.facing * (125 * rageMult);
     st.headbuttTimer = 0.24;
+    playMicroSfx(game, "headbutt");
 
     if (game?.spawnBurst) {
       game.spawnBurst(hitX + range / 2, player.y + 4, "#f4c24e", 6);
@@ -410,6 +433,7 @@ export const norppaKidAbility = {
         player.score += 60;
         recordKill(player, z);
         detachZombieParts(z, game, 2);
+        playMicroSfx(game, "hit");
         if (game?.spawnBurst) {
           game.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, z.coreColor || "#74c256", 9);
         }
@@ -429,6 +453,7 @@ export const norppaKidAbility = {
         other.vy = -75;
         other.launchedBySlot = player.slot;
         other.launchTimer = 1.0;
+        playMicroSfx(game, "shove");
         if (other.invuln <= 0) {
           other.hp = Math.max(0, other.hp - PLAYER_VS_PLAYER_DAMAGE);
           other.invuln = 0.35;
@@ -449,6 +474,7 @@ export const norppaKidAbility = {
     const hitH = player.h + 4;
 
     st.kickAnimTimer = 0.24;
+    playMicroSfx(game, "kick");
 
     if (game?.spawnBurst) {
       game.spawnBurst(hitX + range / 2, player.y + player.h - 2, "#6ed6e0", 8);
@@ -458,6 +484,7 @@ export const norppaKidAbility = {
       if (!z.isCarcass) continue;
       if (hitX < z.x + z.w && hitX + range > z.x && hitY < z.y + z.h && hitY + hitH > z.y) {
         kickCarcass(z, player, chargeRatio, rageMult);
+        playMicroSfx(game, "hit");
         if (game?.spawnBurst) {
           game.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, "#6ed6e0", 8);
         }
@@ -475,6 +502,7 @@ export const norppaKidAbility = {
         z.bouncesLeft = 2;
         z.flipped90 = false;
         detachZombieParts(z, game, 1);
+        playMicroSfx(game, "hit");
         game.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, "#eef6ff", 8);
       }
     }
@@ -491,6 +519,7 @@ export const norppaKidAbility = {
         other.vy = -(145 * power);
         other.launchedBySlot = player.slot;
         other.launchTimer = 1.6;
+        playMicroSfx(game, "shove");
         if (other.invuln <= 0) {
           other.hp = Math.max(0, other.hp - PLAYER_VS_PLAYER_DAMAGE);
           other.invuln = 0.35;
@@ -504,6 +533,7 @@ export const norppaKidAbility = {
   onStarActivate(player, game) {
     player.starTimer = 6.0;
     player.invuln = 6.0;
+    playMicroSfx(game, "powerup");
     if (game?.spawnBurst) {
       game.spawnBurst(player.x + player.w / 2, player.y + player.h / 2, "#e83a48", 12);
     }
@@ -517,6 +547,7 @@ export const norppaKidAbility = {
     st.sealWallClimb = 0;
     st.sealDetachTimer = 0;
     st.sealIgnoreWallDir = 0;
+    playMicroSfx(game, "powerup");
     if (game?.spawnBurst) {
       game.spawnBurst(player.x + player.w / 2, player.y + player.h / 2, "#7b52d6", 16);
       game.spawnBurst(player.x + player.w / 2, player.y + player.h / 2, "#3b82f6", 12);

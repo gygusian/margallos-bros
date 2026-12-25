@@ -5,6 +5,17 @@ import {
   drawZombie
 } from "../graphics/ZombieGen.js";
 
+function playMicroSfx(game, kind) {
+  const sb = game?.soundBank;
+  if (sb) {
+    if (kind === "jump" && typeof sb.playJump === "function") return sb.playJump();
+    if (kind === "hit" && typeof sb.playHit === "function") return sb.playHit();
+    if (kind === "kick" && typeof sb.playKick === "function") return sb.playKick();
+  }
+  const fn = game?.sfx?.[kind];
+  if (typeof fn === "function") fn();
+}
+
 function ensureState(player) {
   if (!player.custom || player.custom.flutterTimer === undefined) {
     player.custom = {
@@ -105,6 +116,7 @@ function spawnSingleBasketball(player, game, chargeRatio = 0) {
 
   game.basketballs.push(ball);
   st.atk2AnimTimer = 0.22;
+  playMicroSfx(game, "throw");
 
   if (game?.spawnBurst) {
     game.spawnBurst(ball.x + 4, ball.y + 4, "#f97316", 6);
@@ -135,6 +147,7 @@ function spawnVinyl33(player, game) {
   });
 
   st.atk2AnimTimer = 0.24;
+  playMicroSfx(game, "throw");
   if (game?.spawnBurst) {
     game.spawnBurst(player.x + player.w / 2, player.y + player.h / 2, "#6ed6e0", 7);
   }
@@ -159,7 +172,6 @@ export function updateGygucyferProjectiles(dt, game) {
   const arena = game.arena || { wallLeft: 18, wallRight: game.W - 18, walls: [] };
   const gravity = game.GRAVITY ?? 640;
 
-  // 1. Palle da basket
   for (let i = game.basketballs.length - 1; i >= 0; i--) {
     const b = game.basketballs[i];
     if (b.heldBySlot) continue;
@@ -242,6 +254,7 @@ export function updateGygucyferProjectiles(dt, game) {
           recordKill(kicker, z);
         }
         detachZombieParts(z, game, 2);
+        playMicroSfx(game, "hit");
         if (game?.spawnBurst) {
           game.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, "#f97316", 9);
         }
@@ -258,6 +271,7 @@ export function updateGygucyferProjectiles(dt, game) {
         if (b.x < p.x + p.w && b.x + b.w > p.x && b.y < p.y + p.h && b.y + b.h > p.y) {
           p.vx += Math.sign(b.vx || 1) * 140;
           p.vy = Math.min(p.vy, -95);
+          playMicroSfx(game, "shove");
           if (p.invuln <= 0) {
             p.hp = Math.max(0, p.hp - PLAYER_VS_PLAYER_DAMAGE);
             p.invuln = 0.45;
@@ -277,7 +291,6 @@ export function updateGygucyferProjectiles(dt, game) {
     }
   }
 
-  // 2. Vinili 33 giri inclinati in orizzontale
   for (let i = game.vinylDiscs.length - 1; i >= 0; i--) {
     const d = game.vinylDiscs[i];
     d.life -= dt;
@@ -302,6 +315,7 @@ export function updateGygucyferProjectiles(dt, game) {
           recordKill(owner, z);
         }
         detachZombieParts(z, game, 2);
+        playMicroSfx(game, "hit");
         if (game?.spawnBurst) {
           game.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, "#6ed6e0", 9);
         }
@@ -487,6 +501,7 @@ export const gygucyferAbility = {
   onZombieCrushed(player, zombie, game) {
     player.score += 65;
     player.vy = Math.min(player.vy, -195);
+    playMicroSfx(game, "hit");
     if (game?.spawnBurst) {
       game.spawnBurst(zombie.x + zombie.w / 2, zombie.y + zombie.h / 2, "#f4c24e", 10);
     }
@@ -500,6 +515,7 @@ export const gygucyferAbility = {
 
     if (isStar) {
       st.shoryukenTimer = 0.48;
+      playMicroSfx(game, "shoryuken");
       if (game?.spawnBurst) {
         game.spawnBurst(player.x + player.w / 2, player.y + player.h, "#6ed6e0", 8);
       }
@@ -513,6 +529,7 @@ export const gygucyferAbility = {
       st.wallJumpCooldown = 0.18;
       st.wallSliding = false;
       st.flutterUsed = false;
+      playMicroSfx(game, "jump");
       if (game?.spawnBurst) {
         game.spawnBurst(player.x + player.w / 2, player.y + player.h / 2, "#eef6ff", 6);
       }
@@ -524,6 +541,7 @@ export const gygucyferAbility = {
       st.flutterTimer = 0;
       player.vy = isStar ? -295 : -265;
       player.grounded = false;
+      playMicroSfx(game, "jump");
       return true;
     }
 
@@ -531,8 +549,9 @@ export const gygucyferAbility = {
       st.flutterUsed = true;
       st.flutterTimer = 0.22;
       player.vy = isStar ? -175 : -132;
+      playMicroSfx(game, "flutter");
       if (game?.spawnBurst) {
-        game.spawnBurst(player.x + player.w / 2, player.y + player.h, "#74c256", 6);
+        game.spawnBurst(player.x + player.w / 2, player.y + player.h, "#eef6ff", 6);
       }
       return true;
     }
@@ -591,6 +610,7 @@ export const gygucyferAbility = {
       st.walkPhase += Math.abs(player.vx) * dt * 0.24;
     }
 
+    // Permette a entrambi i player di permanere/camminare sopra la testa l'uno dell'altro
     for (const other of game.players || []) {
       if (other === player || !other.alive) continue;
       const horizOverlap = player.x + player.w > other.x + 2 && player.x < other.x + other.w - 2;
@@ -626,6 +646,7 @@ export const gygucyferAbility = {
             z.launchedByPlayer = player;
             player.score += 90;
             recordKill(player, z);
+            playMicroSfx(game, "hit");
             if (game?.spawnBurst) {
               game.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, "#6ed6e0", 10);
             }
@@ -633,6 +654,7 @@ export const gygucyferAbility = {
             player.score += 75;
             recordKill(player, z);
             detachZombieParts(z, game, 2);
+            playMicroSfx(game, "hit");
             if (game?.spawnBurst) {
               game.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, "#f4c24e", 9);
             }
@@ -656,6 +678,7 @@ export const gygucyferAbility = {
             other.vx = (player.facing || 1) * 110;
             other.launchedBySlot = player.slot;
             other.launchTimer = 2.4;
+            playMicroSfx(game, "shove");
             if (game?.spawnBurst) {
               game.spawnBurst(other.x + other.w / 2, other.y + other.h / 2, "#6ed6e0", 10);
             }
@@ -742,14 +765,18 @@ export const gygucyferAbility = {
         player.grabbedEntity = null;
       }
       st.pickupCooldown = 0.35;
+      playMicroSfx(game, "throw");
       return;
     }
 
     if (player.grabbedEntity && game?.performGrabOrThrow) {
       game.performGrabOrThrow(player, { throwSpeed: 245 });
       st.pickupCooldown = 0.35;
+      playMicroSfx(game, "throw");
       return;
     }
+
+    playMicroSfx(game, "punch");
 
     const dir = player.facing || 1;
     const isBonus = (player.bonusTimer || 0) > 0;
@@ -769,6 +796,7 @@ export const gygucyferAbility = {
         other.vy = isRyu ? -120 : -90;
         other.launchedBySlot = player.slot;
         other.launchTimer = 1.2;
+        playMicroSfx(game, "shove");
         if (game?.spawnBurst) {
           game.spawnBurst(other.x + other.w / 2, other.y + other.h / 2, isRyu ? "#e83a48" : "#6ed6e0", 7);
         }
@@ -789,6 +817,7 @@ export const gygucyferAbility = {
         z.kickedByPlayer = player;
         z.stunTimer = 1.8;
         z.bouncesLeft = 1;
+        playMicroSfx(game, "hit");
         if (game?.spawnBurst) {
           game.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, isRyu ? "#e83a48" : "#f4c24e", 7);
         }
@@ -824,6 +853,7 @@ export const gygucyferAbility = {
       ball.pickupGrace = 0.35;
       ball.life = 14.0;
       st.atk2AnimTimer = 0.2;
+      playMicroSfx(game, "throw");
       return;
     }
 
@@ -833,11 +863,11 @@ export const gygucyferAbility = {
   onStarActivate(player, game) {
     const st = ensureState(player);
     dropHeldBasketball(player, st);
-    // Azzera l'eventuale modalità DJ così Ryu si attiva subito
     player.bonusTimer = 0;
     st.starGrowProgress = 0;
     player.starTimer = 6.5;
     player.invuln = 6.5;
+    playMicroSfx(game, "powerup");
     if (game?.spawnBurst) {
       game.spawnBurst(player.x + player.w / 2, player.y + player.h / 2, "#6ed6e0", 14);
     }
@@ -846,12 +876,12 @@ export const gygucyferAbility = {
   onBonusActivate(player, game) {
     const st = ensureState(player);
     dropHeldBasketball(player, st);
-    // Azzera lo stato Star/Ryu così a vita piena entra subito in modalità DJ
     player.starTimer = 0;
     st.starGrowProgress = 0;
     st.shoryukenTimer = 0;
     player.bonusTimer = 8.5;
     player.invuln = Math.max(player.invuln, 8.5);
+    playMicroSfx(game, "powerup");
     if (game?.spawnBurst) {
       game.spawnBurst(player.x + player.w / 2, player.y + player.h / 2, "#6ed6e0", 16);
     }
@@ -927,7 +957,6 @@ export const gygucyferAbility = {
         ctx.fillRect(x + w - 6 - step, h - 4, 5, 4);
       }
 
-      // Palleggio in idle (disegnato rispetto al pavimento, prima del busto/braccio)
       const isDribbling = Boolean(st.heldBasketball && !isBonus && !isMoving && !isAir);
       const dribbleArc = isDribbling ? Math.abs(Math.sin(time * 9.5)) : 0;
       if (isDribbling) {
@@ -982,16 +1011,13 @@ export const gygucyferAbility = {
         ctx.fillRect(x + w - 1, 8 + djBeat * 2.2, 3.5, 2.2);
       }
 
-      // Pallone da basket: palleggio con mano abbassata in idle, oppure stretto in basso sotto il braccio in corsa/salto
       if (st.heldBasketball && !isBonus) {
         if (isDribbling) {
           const handDrop = (1 - dribbleArc) * 2.4;
           ctx.fillStyle = "#f0c29e";
           ctx.fillRect(x + w - 1, h - 10 + handDrop, 3.8, 2.2);
         } else {
-          // Pallone più rientrato e nascosto sul fianco basso
           drawMiniBasketball(ctx, x + w - 4.2, h - 5.5, 3.2);
-          // Braccio inclinato verso il basso che lo copre
           ctx.fillStyle = "#f0c29e";
           ctx.fillRect(x + w - 5.2, h - 9.2, 2.4, 4.2);
           ctx.fillRect(x + w - 3.6, h - 6.8, 2.4, 2.4);

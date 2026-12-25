@@ -1,18 +1,18 @@
-// Generatore procedurale di creature aberranti (stile metaball 2-passaggi, 60 FPS):
-// - Carcasse persistenti con gravità, afflosciamento e calcio-proiettile
-// - Tentacoli ridotti, asimmetrici e più slimy (con collo fuso)
-// - Branchie/baffi meno rigidi e limitati ai wriggler
-// - Stalker più frequente in alto con zampe articolate pendenti
-// - AI roles: approach, flee, patrol, stalker + quote differenziate
+// Generatore procedurale di creature aberranti in tema X-Mas (stile metaball 2-passaggi, 60 FPS):
+// - Cappellini natalizi (Santa, Elf, Grinch + palette rosso bordeaux), senza righe finte sotto l'occhio
+// - Stalker in alto con incursioni/agguati occasionali
+// - Vomito come spray di particelle/blob che si disperdono e diventano residui in giro
 
 const MICRO_PALETTES = [
-  { name: "swamp",   dark: "#163828", mid: "#2c764a", light: "#74c256", rim: "#6ed6e0", eye: "#eef6ff" },
-  { name: "abyss",   dark: "#0f2438", mid: "#2e70a8", light: "#6ed6e0", rim: "#eef6ff", eye: "#f4c24e" },
-  { name: "rot",     dark: "#2d1911", mid: "#70422a", light: "#8c5636", rim: "#f4c24e", eye: "#eef6ff" },
-  { name: "ecto",    dark: "#14373a", mid: "#2c764a", light: "#6ed6e0", rim: "#e83a48", eye: "#eef6ff" },
-  { name: "axomint", dark: "#1b3342", mid: "#3b8c7a", light: "#8ce0b8", rim: "#f4c24e", eye: "#0c0e16" }
+  { name: "swamp",    dark: "#163828", mid: "#2c764a", light: "#74c256", rim: "#6ed6e0", eye: "#eef6ff" },
+  { name: "abyss",    dark: "#0f2438", mid: "#2e70a8", light: "#6ed6e0", rim: "#eef6ff", eye: "#f4c24e" },
+  { name: "rot",      dark: "#2d1911", mid: "#70422a", light: "#8c5636", rim: "#f4c24e", eye: "#eef6ff" },
+  { name: "ecto",     dark: "#14373a", mid: "#2c764a", light: "#6ed6e0", rim: "#e83a48", eye: "#eef6ff" },
+  { name: "axomint",  dark: "#1b3342", mid: "#3b8c7a", light: "#8ce0b8", rim: "#f4c24e", eye: "#0c0e16" },
+  { name: "burgundy", dark: "#3b0d16", mid: "#7d1d31", light: "#b8324a", rim: "#f4f9ff", eye: "#ffe66d" }
 ];
 
+const XMAS_OUTFITS = ["santa", "elf", "grinch"];
 const CRAWLER_TYPES = ["blobColossus", "arachnidOcto", "axolotlWriggler"];
 const SPAWN_MODES = ["right", "left", "floorHand", "skyDrop"];
 const OUTLINE_PX = 2;
@@ -96,6 +96,7 @@ function cloneCarcassSnapshot(zombie) {
   return {
     creatureType: zombie.creatureType,
     aiRole: zombie.aiRole,
+    xmasOutfit: zombie.xmasOutfit || "santa",
     palette: zombie.palette,
     edgeCrispness: zombie.edgeCrispness,
     scale: zombie.scale,
@@ -161,22 +162,22 @@ function buildCreatureRig(type, pal, scale) {
       {
         anchorIndex: 0,
         side: -1,
-        reach: 26,
-        len1: 24,
-        len2: 26,
+        reach: 34,
+        len1: 28,
+        len2: 30,
         bendDir: -1,
-        stepTimer: 0.4,
+        stepTimer: 0.35,
         color: pal.mid,
         phase: 0.2
       },
       {
         anchorIndex: 1,
         side: 1,
-        reach: 28,
-        len1: 25,
-        len2: 27,
+        reach: 36,
+        len1: 29,
+        len2: 31,
         bendDir: 1,
-        stepTimer: 0.6,
+        stepTimer: 0.5,
         color: pal.light,
         phase: 2.2
       }
@@ -227,6 +228,19 @@ function evolveCreature(z, game, time) {
   if (game?.spawnBurst) {
     game.spawnBurst(prev.x, prev.y, pal.light, 5);
   }
+}
+
+function findSupportSurfaceY(x, anchorY, groundY, platforms) {
+  let supportY = groundY;
+  if (platforms && platforms.length > 0) {
+    for (const pl of platforms) {
+      if (!pl) continue;
+      if (x >= pl.x - 2 && x <= pl.x + pl.w + 2 && pl.y >= anchorY - 4) {
+        supportY = Math.min(supportY, pl.y);
+      }
+    }
+  }
+  return supportY;
 }
 
 function updatePhysicsCircles(z, dt, gravity, groundY, platforms, arena, time) {
@@ -298,34 +312,59 @@ function updatePhysicsCircles(z, dt, gravity, groundY, platforms, arena, time) {
 
   for (const limb of z.limbs || []) {
     const anchor = circles[Math.min(limb.anchorIndex || 0, circles.length - 1)];
-    let wantX = anchor.x + limb.side * limb.reach * (0.5 + 0.35 * Math.cos(time * 3.4 + limb.phase));
-    let wantY = isFlipped ? anchor.y - limb.reach * 0.55 : Math.min(groundY, anchor.y + limb.reach * 0.85);
-
-    if (!isFlipped && platforms && platforms.length > 0) {
-      for (const pl of platforms) {
-        if (wantX >= pl.x && wantX <= pl.x + pl.w && pl.y >= anchor.y && pl.y - anchor.y < limb.reach + 14) {
-          wantY = Math.min(wantY, pl.y);
-        }
-      }
-    }
-
+    let wantX = anchor.x + limb.side * limb.reach * (0.52 + 0.32 * Math.cos(time * 3.4 + limb.phase));
     if (!isFlipped && arena) {
-      wantX = clamp(wantX, arena.wallLeft, arena.wallRight);
+      wantX = clamp(wantX, arena.wallLeft + 2, arena.wallRight - 2);
     }
+
+    const wantY = isFlipped
+      ? anchor.y - limb.reach * 0.55
+      : z.creatureType === "walkerAbomination"
+        ? findSupportSurfaceY(wantX, anchor.y, groundY, platforms)
+        : Math.min(groundY, anchor.y + limb.reach * 0.85);
 
     limb.stepTimer = safeNum(limb.stepTimer, 0.35) - dt;
     if (limb.stepTimer <= 0 || !Number.isFinite(limb.footX) || !Number.isFinite(limb.footY)) {
-      limb.stepTimer = 0.45 + Math.random() * 0.35;
+      limb.stepTimer = 0.36 + Math.random() * 0.28;
       limb.footX = wantX;
       limb.footY = wantY;
     }
-    const lerp = Math.min(1, dt * 7.5);
+    const lerp = Math.min(1, dt * 9.5);
     limb.curFootX = safeNum(limb.curFootX, wantX) + (limb.footX - safeNum(limb.curFootX, wantX)) * lerp;
     limb.curFootY = safeNum(limb.curFootY, wantY) + (limb.footY - safeNum(limb.curFootY, wantY)) * lerp;
   }
 }
 
+export function spawnEpicVomitStream(sourceZombie, game, time = 0) {
+  if (!sourceZombie) return;
+  const dir = (sourceZombie.vx ?? -1) >= 0 ? 1 : -1;
+  const originX = sourceZombie.x + sourceZombie.coreW / 2 + dir * 6;
+  const originY = sourceZombie.y + sourceZombie.coreH / 2 + 2;
+
+  sourceZombie.vomitJetTimer = 0.65;
+  sourceZombie.vomitHeadLift = 0.65;
+  sourceZombie.vomitJetDir = dir;
+  sourceZombie.vomitJetSeed = time + Math.random() * 10;
+
+  // Spray di particelle/blob che schizza verso l'alto e poi diventa i blob in giro
+  if (game?.spawnBurst) {
+    for (let i = 0; i < 3; i++) {
+      game.spawnBurst(originX + dir * i * 4, originY - i * 2, i === 0 ? "#b8ff52" : "#74ff42", 6);
+    }
+  }
+  if (game?.spawnVomitBarrage) {
+    game.spawnVomitBarrage(sourceZombie, 8, 1);
+  }
+}
+
 export function updateZombieBehaviors(z, dt, game, time) {
+  if ((z.vomitJetTimer || 0) > 0) {
+    z.vomitJetTimer = Math.max(0, z.vomitJetTimer - dt);
+  }
+  if ((z.vomitHeadLift || 0) > 0) {
+    z.vomitHeadLift = Math.max(0, z.vomitHeadLift - dt);
+  }
+
   if (z.isCarcass) {
     z.carcassLife = (z.carcassLife ?? 7.5) - dt;
     if ((z.carcassHitCooldown || 0) > 0) {
@@ -339,7 +378,7 @@ export function updateZombieBehaviors(z, dt, game, time) {
   if (z.isCrushedPickup || z.emergingTimer > 0 || z.stunTimer > 0) return;
 
   const players = (game?.players || []).filter((p) => p.alive);
-  if (players.length > 0 && z.aiRole && z.aiRole !== "stalker") {
+  if (players.length > 0) {
     let nearest = players[0];
     let bestDist = Infinity;
     for (const p of players) {
@@ -351,7 +390,27 @@ export function updateZombieBehaviors(z, dt, game, time) {
     }
     const dirToPlayer = nearest.x + nearest.w / 2 >= z.x + z.w / 2 ? 1 : -1;
 
-    if (z.aiRole === "approach" && bestDist < 190) {
+    if (z.creatureType === "walkerAbomination") {
+      const groundY = game?.GROUND_Y ?? 236;
+      z.stalkerDiveCooldown = (z.stalkerDiveCooldown ?? 8.5) - dt;
+      if ((z.stalkerDiveTimer || 0) > 0) {
+        z.stalkerDiveTimer = Math.max(0, z.stalkerDiveTimer - dt);
+      } else if (z.stalkerDiveCooldown <= 0 && Math.abs(nearest.x - z.x) < 95) {
+        z.stalkerDiveTimer = 1.15;
+        z.stalkerDiveCooldown = 10.5 + Math.random() * 6.5;
+      }
+
+      const perchY = 34 + Math.sin(time * 2.2 + z.bobPhase) * 10;
+      const diveY = clamp(nearest.y - 16, 78, groundY - 38);
+      const desiredY = (z.stalkerDiveTimer || 0) > 0 ? diveY : perchY;
+
+      z.stalkerTargetY = desiredY;
+      const diffY = desiredY - z.y;
+      const speedY = (z.stalkerDiveTimer || 0) > 0 ? 78 : 26;
+      z.vy = clamp(diffY * 2.2, -speedY, speedY);
+      z.y = clamp(z.y + z.vy * dt, 30, groundY - 36);
+      z.vx += (dirToPlayer * (z.baseSpeed * 0.9) - z.vx) * Math.min(1, dt * 1.8);
+    } else if (z.aiRole === "approach" && bestDist < 190) {
       const slowApproach = z.baseSpeed * 0.65;
       z.vx += (dirToPlayer * slowApproach - z.vx) * Math.min(1, dt * 2.2);
     } else if (z.aiRole === "flee" && bestDist < 95) {
@@ -360,7 +419,7 @@ export function updateZombieBehaviors(z, dt, game, time) {
     }
   }
 
-  if (z.targetAltitudeY !== undefined && !z.flyingFromKick && z.aiRole !== "stalker") {
+  if (z.targetAltitudeY !== undefined && !z.flyingFromKick && z.creatureType !== "walkerAbomination") {
     const diffY = z.targetAltitudeY - z.y;
     if (Math.abs(diffY) > 6) {
       z.vy = clamp(diffY * 1.4, -26, 26);
@@ -386,13 +445,11 @@ export function updateZombieBehaviors(z, dt, game, time) {
     }
   }
 
-  if (z.canVomit && game?.spawnVomitBarrage) {
+  if (z.canVomit) {
     z.vomitCooldown -= dt;
-    if (z.vomitCooldown <= 0 && z.x > 50 && z.x < game.W - 50) {
-      z.vomitCooldown = 12.5 + Math.random() * 6.5;
-      const count = 5 + (Math.random() < 0.5 ? 1 : 0);
-      const zombieEggCount = 1;
-      game.spawnVomitBarrage(z, count, zombieEggCount);
+    if (z.vomitCooldown <= 0 && z.x > 50 && z.x < (game?.W ?? 480) - 50) {
+      z.vomitCooldown = 19.0 + Math.random() * 8.0;
+      spawnEpicVomitStream(z, game, time);
     }
   }
 }
@@ -406,7 +463,8 @@ export function spawnZombie(canvasW, groundY, platforms = [], arena = null, diff
   const creatureType = allowStalker ? "walkerAbomination" : pick(CRAWLER_TYPES);
 
   const spawnMode = creatureType === "walkerAbomination" ? "skyDrop" : pick(SPAWN_MODES);
-  const pal = pick(MICRO_PALETTES);
+  const pal = Math.random() < 0.28 ? MICRO_PALETTES[5] : pick(MICRO_PALETTES);
+  const xmasOutfit = pal.name === "burgundy" ? "santa" : pick(XMAS_OUTFITS);
 
   const scale =
     creatureType === "blobColossus"
@@ -453,7 +511,7 @@ export function spawnZombie(canvasW, groundY, platforms = [], arena = null, diff
 
   if (creatureType === "walkerAbomination") {
     x = wallL + 40 + Math.random() * Math.max(40, wallR - wallL - 100);
-    y = 42 + Math.random() * 44;
+    y = 34 + Math.random() * 24;
     vx = (Math.random() > 0.5 ? 1 : -1) * (baseSpeed * 0.75);
     targetAltitudeY = y;
   } else if (spawnMode === "left") {
@@ -483,7 +541,7 @@ export function spawnZombie(canvasW, groundY, platforms = [], arena = null, diff
   }
 
   const rig = buildCreatureRig(creatureType, pal, scale);
-  const canVomit = creatureType === "blobColossus" && Math.random() < 0.3;
+  const canVomit = creatureType === "blobColossus" && Math.random() < 0.28;
 
   return {
     x,
@@ -496,7 +554,11 @@ export function spawnZombie(canvasW, groundY, platforms = [], arena = null, diff
     edgeCrispness,
     creatureType,
     aiRole,
+    xmasOutfit,
     targetAltitudeY,
+    stalkerTargetY: y,
+    stalkerDiveCooldown: 8.5 + Math.random() * 6.0,
+    stalkerDiveTimer: 0,
     palette: pal,
     physCircles: rig.physCircles,
     limbs: rig.limbs,
@@ -514,9 +576,13 @@ export function spawnZombie(canvasW, groundY, platforms = [], arena = null, diff
     bodyColor: pal.mid,
     coreColor: pal.mid,
     accentColor: pal.light,
-    spitCooldown: 4.2 + Math.random() * 2.5,
+    spitCooldown: 7.5 + Math.random() * 4.5,
     canVomit,
-    vomitCooldown: 9.5 + Math.random() * 5.0,
+    vomitCooldown: 17.0 + Math.random() * 8.0,
+    vomitJetTimer: 0,
+    vomitHeadLift: 0,
+    vomitJetDir: -1,
+    vomitJetSeed: 0,
     bobPhase: Math.random() * Math.PI * 2,
     evolutionTimer: 7.5 + Math.random() * 4.0,
     evolvingWindupTimer: 0,
@@ -586,9 +652,9 @@ export function detachZombieParts(zombie, game, count = 1) {
       y: zombie.y + zombie.h / 2,
       vx: (Math.random() - 0.5) * 160,
       vy: -(75 + Math.random() * 95),
-      r: 3.0,
+      r: 4.5,
       color: removed.color,
-      life: 0.75
+      life: 0.85
     });
   }
   if (game?.spawnBurst) {
@@ -611,9 +677,14 @@ export function updateDetachedParts(zombie, dt, gravity = 720) {
 export function drawDetachedParts(ctx, zombie) {
   if (!zombie.detachedParts) return;
   for (const dp of zombie.detachedParts) {
-    ctx.fillStyle = dp.color;
+    const r = Math.max(3, (dp.r || 4) * 0.9);
+    ctx.fillStyle = "#163828";
     ctx.beginPath();
-    ctx.arc(Math.round(dp.x), Math.round(dp.y), dp.r, 0, Math.PI * 2);
+    ctx.arc(Math.round(dp.x), Math.round(dp.y), r + 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = dp.color || "#74c256";
+    ctx.beginPath();
+    ctx.arc(Math.round(dp.x), Math.round(dp.y), r, 0, Math.PI * 2);
     ctx.fill();
   }
 }
@@ -700,6 +771,42 @@ function drawFastMetaballBody(ctx, cleanCircles, filamentSets, pal, wobbleX, wob
   ctx.restore();
 }
 
+function drawXmasOutfit(ctx, z, c0, wobbleX, wobbleY, time) {
+  const outfit = z.xmasOutfit || "santa";
+  const isBurgundy = z.palette?.name === "burgundy";
+  const dir = Math.sign(z.vx || -1) || -1;
+  const cx = Math.round(c0.x + wobbleX);
+  const topY = Math.round(c0.y + wobbleY - c0.r);
+  const sway = Math.round(Math.sin(time * 5.5 + (z.bobPhase || 0)) * 1.6);
+
+  ctx.save();
+
+  if (outfit === "santa" || isBurgundy) {
+    ctx.fillStyle = "#f4f9ff";
+    ctx.fillRect(cx - 7, topY - 2, 14, 3);
+    ctx.fillStyle = isBurgundy ? "#7d1d31" : "#d92b3a";
+    ctx.fillRect(cx - 6, topY - 6, 12, 4);
+    ctx.fillRect(cx - 3 + dir * 2, topY - 9 + sway * 0.4, 7, 3);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(cx + dir * 6 + sway * 0.5, topY - 10, 3, 3);
+  } else if (outfit === "elf") {
+    ctx.fillStyle = "#1f8a45";
+    ctx.fillRect(cx - 6, topY - 4, 12, 3);
+    ctx.fillRect(cx - 3 + dir * 3, topY - 8, 6, 4);
+    ctx.fillRect(cx + dir * 6, topY - 10 + sway * 0.4, 4, 3);
+    ctx.fillStyle = "#ffe66d";
+    ctx.fillRect(cx + dir * 9, topY - 9 + sway * 0.4, 3, 3);
+  } else {
+    ctx.fillStyle = "#56c92a";
+    ctx.fillRect(cx - 6, topY - 4, 12, 3);
+    ctx.fillRect(cx - 2 - dir * 3, topY - 8, 8, 4);
+    ctx.fillStyle = "#f4c24e";
+    ctx.fillRect(cx - dir * 8, topY - 9 + sway * 0.4, 3, 3);
+  }
+
+  ctx.restore();
+}
+
 export function drawZombie(
   ctx,
   z,
@@ -751,10 +858,14 @@ export function drawZombie(
     r: safeNum(circles[0]?.r, 5.5)
   };
 
-  const wobbleX = isEvolving ? Math.sin(time * 36) * 2.0 : 0;
-  const wobbleY = isEvolving ? Math.cos(time * 32) * 1.2 : 0;
+  const headLift =
+    (z.vomitJetTimer || 0) > 0
+      ? -Math.sin((1 - clamp(z.vomitJetTimer / 0.65, 0, 1)) * Math.PI) * 5.5
+      : 0;
 
-  // Afflosciamento visivo quando la carcassa è a riposo
+  const wobbleX = isEvolving ? Math.sin(time * 36) * 2.0 : 0;
+  const wobbleY = (isEvolving ? Math.cos(time * 32) * 1.2 : 0) + headLift;
+
   ctx.save();
   if (z.isCarcass && !z.carcassFlying) {
     const sq = clamp(z.carcassSquash ?? 0, 0, 1);
@@ -770,15 +881,19 @@ export function drawZombie(
     const ax = safeNum(rawAnchor.x, c0.x) + wobbleX;
     const ay = safeNum(rawAnchor.y, c0.y) + wobbleY;
     const footX = safeNum(limb.curFootX, ax + limb.side * limb.reach) + wobbleX * 0.4;
-    const footY = safeNum(limb.curFootY, isFlipped ? ay - limb.reach * 0.55 : Math.min(groundY, ay + limb.reach * 0.85));
+    const footY = isFlipped
+      ? safeNum(limb.curFootY, ay - limb.reach * 0.55) + wobbleY * 0.4
+      : z.creatureType === "walkerAbomination"
+        ? findSupportSurfaceY(footX, ay, groundY, platforms)
+        : safeNum(limb.curFootY, Math.min(groundY, ay + limb.reach * 0.85));
 
     const joint = solveTwoBoneJoint(
       ax,
       ay,
       footX,
       footY,
-      safeNum(limb.len1, 24),
-      safeNum(limb.len2, 26),
+      safeNum(limb.len1, 28),
+      safeNum(limb.len2, 30),
       limb.bendDir || limb.side || 1
     );
 
@@ -786,7 +901,7 @@ export function drawZombie(
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.strokeStyle = pal.dark;
-    ctx.lineWidth = 2.0 + OUTLINE_PX * 2;
+    ctx.lineWidth = 2.2 + OUTLINE_PX * 2;
     ctx.beginPath();
     ctx.moveTo(ax, ay);
     ctx.lineTo(joint.jx, joint.jy);
@@ -794,7 +909,7 @@ export function drawZombie(
     ctx.stroke();
 
     ctx.strokeStyle = limb.color;
-    ctx.lineWidth = 2.0;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.moveTo(ax, ay);
     ctx.lineTo(joint.jx, joint.jy);
@@ -803,7 +918,7 @@ export function drawZombie(
 
     ctx.fillStyle = pal.rim;
     ctx.beginPath();
-    ctx.arc(joint.jx, joint.jy, 1.3, 0, Math.PI * 2);
+    ctx.arc(joint.jx, joint.jy, 1.4, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -876,6 +991,8 @@ export function drawZombie(
   ctx.fillStyle = "#0c0e16";
   ctx.fillRect(Math.round(eyeX - 0.5), Math.round(c0.y + wobbleY - 0.5), 1, 1);
   ctx.restore();
+
+  drawXmasOutfit(ctx, z, c0, wobbleX, wobbleY, time);
 
   ctx.restore();
 }
