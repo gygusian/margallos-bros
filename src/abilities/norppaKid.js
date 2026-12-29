@@ -1,5 +1,6 @@
 import { PLAYER_VS_PLAYER_DAMAGE } from "../config/foodItems.js";
 import { detachZombieParts, kickCarcass } from "../graphics/ZombieGen.js";
+import { kickBasketball } from "./gygucyfer.js";
 
 function playMicroSfx(game, kind) {
   const sb = game?.soundBank;
@@ -48,13 +49,7 @@ function findTouchingWall(player, game, ignoreDir = 0) {
   const arena = game?.arena;
   if (!arena) return null;
 
-  if (ignoreDir !== -1 && player.x <= arena.wallLeft + 3) {
-    return { dir: -1, top: 14, bottom: game.GROUND_Y, isArenaWall: true };
-  }
-  if (ignoreDir !== 1 && player.x + player.w >= arena.wallRight - 3) {
-    return { dir: 1, top: 14, bottom: game.GROUND_Y, isArenaWall: true };
-  }
-
+  // Nessun blocco sui bordi esterni dello schermo: lascia passare il warp laterale
   for (const w of arena.walls || []) {
     const vertOverlap = player.y + player.h > w.y + 1 && player.y < w.y + w.h - 1;
     if (!vertOverlap) continue;
@@ -189,11 +184,7 @@ function updateSealBonusMode(player, dt, input, game) {
   player.x += player.vx * dt;
   player.y += player.vy * dt;
 
-  const wallL = game.arena?.wallLeft ?? 18;
-  const wallR = (game.arena?.wallRight ?? game.W) - player.w;
-  if (player.x < wallL) player.x = wallL;
-  if (player.x > wallR) player.x = wallR;
-
+  // Nessun clamp su x: il warp laterale in GameLoop porta Norppa dall'altro lato dello schermo
   if (player.y < 14) {
     player.y = 14;
     if (player.vy < 0) player.vy = 0;
@@ -313,6 +304,10 @@ export const norppaKidAbility = {
     ensureState(player);
   },
 
+  getSpeedMultiplier(player) {
+    return (player.starTimer || 0) > 0 ? 1.38 : 1.0;
+  },
+
   canHeadCrushZombie(player) {
     if ((player.bonusTimer || 0) > 0) return true;
     const st = ensureState(player);
@@ -394,7 +389,6 @@ export const norppaKidAbility = {
     st.sealIgnoreWallDir = 0;
     st.spinAngle = st.flipped ? Math.PI : 0;
 
-    // Permette a Norppa Kid di permanere/camminare sopra la testa di Gygucyfer (o altro player)
     for (const other of game.players || []) {
       if (other === player || !other.alive) continue;
       const horizOverlap = player.x + player.w > other.x + 2 && player.x < other.x + other.w - 2;
@@ -470,14 +464,26 @@ export const norppaKidAbility = {
     const power = (1.0 + Math.min(1, chargeRatio) * 0.55) * rageMult;
     const range = 22;
     const hitX = player.facing === 1 ? player.x + player.w - 2 : player.x - range + 2;
-    const hitY = player.y;
-    const hitH = player.h + 4;
+    const hitY = player.y - 2;
+    const hitH = player.h + 6;
 
     st.kickAnimTimer = 0.24;
     playMicroSfx(game, "kick");
 
     if (game?.spawnBurst) {
       game.spawnBurst(hitX + range / 2, player.y + player.h - 2, "#6ed6e0", 8);
+    }
+
+    // Calcia la palla da basket di Gygucyfer
+    for (const b of game.basketballs || []) {
+      if (b.heldBySlot) continue;
+      if (hitX < b.x + b.w && hitX + range > b.x && hitY < b.y + b.h && hitY + hitH > b.y) {
+        kickBasketball(b, player, chargeRatio);
+        playMicroSfx(game, "hit");
+        if (game?.spawnBurst) {
+          game.spawnBurst(b.x + b.w / 2, b.y + b.h / 2, "#f97316", 9);
+        }
+      }
     }
 
     for (const z of game.zombies || []) {
@@ -531,9 +537,9 @@ export const norppaKidAbility = {
   },
 
   onStarActivate(player, game) {
-    player.starTimer = 6.0;
-    player.invuln = 6.0;
-    playMicroSfx(game, "powerup");
+    player.starTimer = 9.5;
+    player.invuln = 9.5;
+    playMicroSfx(game, "starStart");
     if (game?.spawnBurst) {
       game.spawnBurst(player.x + player.w / 2, player.y + player.h / 2, "#e83a48", 12);
     }
@@ -541,13 +547,13 @@ export const norppaKidAbility = {
 
   onBonusActivate(player, game) {
     const st = ensureState(player);
-    player.bonusTimer = 8.0;
-    player.invuln = Math.max(player.invuln, 8.0);
+    player.bonusTimer = 11.5;
+    player.invuln = Math.max(player.invuln, 11.5);
     st.sealWallDir = 0;
     st.sealWallClimb = 0;
     st.sealDetachTimer = 0;
     st.sealIgnoreWallDir = 0;
-    playMicroSfx(game, "powerup");
+    playMicroSfx(game, "bonusStart");
     if (game?.spawnBurst) {
       game.spawnBurst(player.x + player.w / 2, player.y + player.h / 2, "#7b52d6", 16);
       game.spawnBurst(player.x + player.w / 2, player.y + player.h / 2, "#3b82f6", 12);

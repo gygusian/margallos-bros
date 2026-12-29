@@ -28,6 +28,7 @@ function ensureState(player) {
       pickupCooldown: 0,
       atk1AnimTimer: 0,
       atk2AnimTimer: 0,
+      karateKickTimer: 0,
       starGrowProgress: 0,
       shoryukenTimer: 0,
       heldBasketball: null,
@@ -37,6 +38,9 @@ function ensureState(player) {
   }
   if (!Array.isArray(player.custom.heldCarcasses)) {
     player.custom.heldCarcasses = [];
+  }
+  if (player.custom.karateKickTimer === undefined) {
+    player.custom.karateKickTimer = 0;
   }
   return player.custom;
 }
@@ -123,14 +127,15 @@ function spawnSingleBasketball(player, game, chargeRatio = 0) {
   }
 }
 
-function spawnVinyl33(player, game) {
+function spawnVinyl33(player, game, forcedDir = null) {
   ensureGameBuckets(game);
   const st = ensureState(player);
 
   const activeDiscs = game.vinylDiscs.filter((d) => d.ownerSlot === player.slot).length;
   if (activeDiscs >= 3) return;
 
-  const dir = player.facing || 1;
+  const dir = forcedDir !== null ? forcedDir : (player.facing || 1);
+  player.facing = dir;
 
   game.vinylDiscs.push({
     x: dir === 1 ? player.x + player.w + 2 : player.x - 18,
@@ -157,6 +162,7 @@ export function kickBasketball(ball, kicker, chargeRatio = 0) {
   if (!ball) return;
   const dir = kicker.facing || 1;
   const power = 1.0 + Math.min(1, chargeRatio) * 0.45;
+  ball.heldBySlot = null;
   ball.lastKickerSlot = kicker.slot;
   ball.vx = dir * 285 * power;
   ball.vy = -145 * power;
@@ -396,13 +402,76 @@ export function drawGygucyferProjectiles(ctx, game) {
 
 function drawBlueRyu(ctx, h, st, time, isAir, isMoving) {
   const isShoryuken = st.shoryukenTimer > 0;
-  const isIdle = !isMoving && !isAir && !isShoryuken;
+  const isDonkeyKick = st.karateKickTimer > 0;
+  const isIdle = !isMoving && !isAir && !isShoryuken && !isDonkeyKick;
   const stanceBounce = isIdle ? Math.sin(time * 7.5) * 0.9 : 0;
   const step = isMoving && !isAir ? Math.sin(st.walkPhase) * 2.0 : 0;
 
   if (isShoryuken) {
     ctx.fillStyle = "rgba(110, 214, 224, 0.5)";
     ctx.fillRect(-5, -6, 11, h + 6);
+  }
+
+  // Donkey Kick di Ryu (Joudan Sokutogeri): busto inclinato indietro, gamba d'appoggio piantata, gamba tesa dritta in avanti con scia d'impatto
+  if (isDonkeyKick) {
+    const ribbonWave = Math.sin(time * 28) * 1.4;
+
+    // Gamba d'appoggio piantata
+    ctx.fillStyle = "#1d4ed8";
+    ctx.fillRect(-5.5, h - 6, 3.2, 6);
+    ctx.fillStyle = "#f0c29e";
+    ctx.fillRect(-6, h - 1.6, 3.6, 1.6);
+
+    // Gamba d'attacco tesa in avanti (leggero angolo verso l'alto)
+    ctx.save();
+    ctx.translate(-1.5, h - 7.5);
+    ctx.rotate(-0.18);
+    ctx.fillStyle = "#1d4ed8";
+    ctx.fillRect(0, -1.8, 12.5, 3.4);
+    // Piede/tallone verticale d'impatto
+    ctx.fillStyle = "#f0c29e";
+    ctx.fillRect(12, -2.6, 3.4, 4.4);
+    // Onda d'urto ciano/bianca sulla pianta del piede
+    ctx.fillStyle = "rgba(110, 214, 224, 0.78)";
+    ctx.fillRect(15.5, -4.5, 2.2, 8.2);
+    ctx.fillStyle = "#eef6ff";
+    ctx.fillRect(17.2, -3.2, 1.6, 5.6);
+    ctx.restore();
+
+    // Busto e testa inclinati indietro per bilanciare il calcio
+    ctx.save();
+    ctx.translate(-4.2, 3.2);
+    ctx.rotate(-0.56);
+
+    ctx.fillStyle = "#2563eb";
+    ctx.fillRect(-4, 5, 8, h - 10);
+    ctx.fillStyle = "#f0c29e";
+    ctx.fillRect(-0.5, 6, 2.5, 2.5);
+    ctx.fillStyle = "#0c0e16";
+    ctx.fillRect(-4, h - 7.5, 8, 1.5);
+
+    ctx.fillStyle = "#f0c29e";
+    ctx.fillRect(-3, 1, 6, 4.5);
+    ctx.fillStyle = "#0c0e16";
+    ctx.fillRect(1, 2.5, 1.5, 1.5);
+
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(-3.5, -1.5, 7, 2.5);
+    ctx.fillRect(-3, -3, 2.5, 2);
+    ctx.fillRect(0.5, -3, 2.5, 2);
+
+    ctx.fillStyle = "#6ed6e0";
+    ctx.fillRect(-3.5, 0, 7, 1.5);
+    ctx.fillRect(-8.5, 0 + ribbonWave, 5, 1.2);
+    ctx.fillRect(-9, 1.6 - ribbonWave * 0.7, 5, 1.2);
+
+    // Guanti in guardia raccolta al petto
+    ctx.fillStyle = "#e83a48";
+    ctx.fillRect(-5.0, 6.2, 2.6, 2.6);
+    ctx.fillRect(2.0, 6.8, 2.6, 2.6);
+
+    ctx.restore();
+    return;
   }
 
   ctx.fillStyle = "#1d4ed8";
@@ -576,6 +645,7 @@ export const gygucyferAbility = {
     if (st.pickupCooldown > 0) st.pickupCooldown = Math.max(0, st.pickupCooldown - dt);
     if (st.atk1AnimTimer > 0) st.atk1AnimTimer = Math.max(0, st.atk1AnimTimer - dt);
     if (st.atk2AnimTimer > 0) st.atk2AnimTimer = Math.max(0, st.atk2AnimTimer - dt);
+    if (st.karateKickTimer > 0) st.karateKickTimer = Math.max(0, st.karateKickTimer - dt);
     if (st.shoryukenTimer > 0) st.shoryukenTimer = Math.max(0, st.shoryukenTimer - dt);
 
     const isBonus = (player.bonusTimer || 0) > 0;
@@ -610,7 +680,6 @@ export const gygucyferAbility = {
       st.walkPhase += Math.abs(player.vx) * dt * 0.24;
     }
 
-    // Permette a entrambi i player di permanere/camminare sopra la testa l'uno dell'altro
     for (const other of game.players || []) {
       if (other === player || !other.alive) continue;
       const horizOverlap = player.x + player.w > other.x + 2 && player.x < other.x + other.w - 2;
@@ -754,6 +823,17 @@ export const gygucyferAbility = {
   onAttack1(player, game) {
     const st = ensureState(player);
     if (st.throwCooldown > 0) return;
+
+    const isBonus = (player.bonusTimer || 0) > 0;
+    const isRyu = !isBonus && (player.starTimer || 0) > 0;
+
+    // Modalità DJ: F lancia il vinile a SINISTRA
+    if (isBonus) {
+      st.throwCooldown = 0.2;
+      spawnVinyl33(player, game, -1);
+      return;
+    }
+
     st.throwCooldown = 0.18;
     st.atk1AnimTimer = 0.24;
 
@@ -779,9 +859,7 @@ export const gygucyferAbility = {
     playMicroSfx(game, "punch");
 
     const dir = player.facing || 1;
-    const isBonus = (player.bonusTimer || 0) > 0;
-    const isRyu = !isBonus && (player.starTimer || 0) > 0;
-    const reach = isRyu ? 26 : 24;
+    const reach = isRyu ? 28 : 24;
     const reachX = dir === 1 ? player.x + player.w : player.x - reach;
 
     for (const other of game.players || []) {
@@ -789,16 +867,17 @@ export const gygucyferAbility = {
       if (
         reachX < other.x + other.w &&
         reachX + reach > other.x &&
-        player.y - 2 < other.y + other.h &&
+        player.y - 4 < other.y + other.h &&
         player.y + player.h + 2 > other.y
       ) {
-        other.vx = dir * (isRyu ? 290 : 245);
-        other.vy = isRyu ? -120 : -90;
+        // Pugno Ryu: scaglia lontano in orizzontale SENZA fare danno
+        other.vx = dir * (isRyu ? 370 : 245);
+        other.vy = isRyu ? -55 : -90;
         other.launchedBySlot = player.slot;
-        other.launchTimer = 1.2;
+        other.launchTimer = isRyu ? 1.5 : 1.2;
         playMicroSfx(game, "shove");
         if (game?.spawnBurst) {
-          game.spawnBurst(other.x + other.w / 2, other.y + other.h / 2, isRyu ? "#e83a48" : "#6ed6e0", 7);
+          game.spawnBurst(other.x + other.w / 2, other.y + other.h / 2, isRyu ? "#e83a48" : "#6ed6e0", 8);
         }
       }
     }
@@ -808,18 +887,19 @@ export const gygucyferAbility = {
       if (
         reachX < z.x + z.w &&
         reachX + reach > z.x &&
-        player.y - 2 < z.y + z.h &&
+        player.y - 4 < z.y + z.h &&
         player.y + player.h + 2 > z.y
       ) {
-        z.vx = dir * (isRyu ? 280 : 220);
-        z.vy = isRyu ? -130 : -105;
+        z.vx = dir * (isRyu ? 390 : 220);
+        z.vy = isRyu ? -35 : -105;
         z.flyingFromKick = true;
+        z.splatOnWall = isRyu;
         z.kickedByPlayer = player;
-        z.stunTimer = 1.8;
-        z.bouncesLeft = 1;
+        z.stunTimer = 2.0;
+        z.bouncesLeft = isRyu ? 0 : 1;
         playMicroSfx(game, "hit");
         if (game?.spawnBurst) {
-          game.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, isRyu ? "#e83a48" : "#f4c24e", 7);
+          game.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, isRyu ? "#e83a48" : "#f4c24e", 8);
         }
       }
     }
@@ -829,12 +909,72 @@ export const gygucyferAbility = {
     const st = ensureState(player);
     ensureGameBuckets(game);
 
+    // Modalità DJ: G lancia il vinile a DESTRA
     if ((player.bonusTimer || 0) > 0) {
-      spawnVinyl33(player, game);
+      spawnVinyl33(player, game, 1);
       return;
     }
 
+    // Modalità Star (Ryu): Donkey Kick
     if ((player.starTimer || 0) > 0) {
+      if (st.throwCooldown > 0) return;
+      st.throwCooldown = 0.24;
+      st.karateKickTimer = 0.34;
+      playMicroSfx(game, "kick");
+
+      const dir = player.facing || 1;
+      const reach = 32;
+      const reachX = dir === 1 ? player.x + player.w - 2 : player.x - reach + 2;
+      const hitTop = player.y - 12;
+      const hitBottom = player.y + player.h + 2;
+
+      if (game?.spawnBurst) {
+        game.spawnBurst(reachX + reach / 2, player.y + 4, "#6ed6e0", 8);
+      }
+
+      // Scaglia l'avversario in diagonale alto SENZA fargli male
+      for (const other of game.players || []) {
+        if (other === player || !other.alive) continue;
+        if (
+          reachX < other.x + other.w &&
+          reachX + reach > other.x &&
+          hitTop < other.y + other.h &&
+          hitBottom > other.y
+        ) {
+          other.grounded = false;
+          other.vx = dir * 310;
+          other.vy = -295;
+          other.launchedBySlot = player.slot;
+          other.launchTimer = 1.8;
+          playMicroSfx(game, "shove");
+          if (game?.spawnBurst) {
+            game.spawnBurst(other.x + other.w / 2, other.y + other.h / 2, "#6ed6e0", 10);
+          }
+        }
+      }
+
+      // Scaglia gli slug in diagonale alto a spiaccicarsi contro le pareti
+      for (const z of game.zombies || []) {
+        if (z.emergingTimer > 0 || z.isCarcass || z.hyperspaceLaunch) continue;
+        if (
+          reachX < z.x + z.w &&
+          reachX + reach > z.x &&
+          hitTop < z.y + z.h &&
+          hitBottom > z.y
+        ) {
+          z.vx = dir * 330;
+          z.vy = -245;
+          z.flyingFromKick = true;
+          z.splatOnWall = true;
+          z.kickedByPlayer = player;
+          z.stunTimer = 2.4;
+          z.bouncesLeft = 0;
+          playMicroSfx(game, "hit");
+          if (game?.spawnBurst) {
+            game.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, "#6ed6e0", 9);
+          }
+        }
+      }
       return;
     }
 
@@ -865,9 +1005,9 @@ export const gygucyferAbility = {
     dropHeldBasketball(player, st);
     player.bonusTimer = 0;
     st.starGrowProgress = 0;
-    player.starTimer = 6.5;
-    player.invuln = 6.5;
-    playMicroSfx(game, "powerup");
+    player.starTimer = 10.0;
+    player.invuln = 10.0;
+    playMicroSfx(game, "starStart");
     if (game?.spawnBurst) {
       game.spawnBurst(player.x + player.w / 2, player.y + player.h / 2, "#6ed6e0", 14);
     }
@@ -879,9 +1019,10 @@ export const gygucyferAbility = {
     player.starTimer = 0;
     st.starGrowProgress = 0;
     st.shoryukenTimer = 0;
-    player.bonusTimer = 8.5;
-    player.invuln = Math.max(player.invuln, 8.5);
-    playMicroSfx(game, "powerup");
+    st.karateKickTimer = 0;
+    player.bonusTimer = 11.5;
+    player.invuln = Math.max(player.invuln, 11.5);
+    playMicroSfx(game, "bonusStart");
     if (game?.spawnBurst) {
       game.spawnBurst(player.x + player.w / 2, player.y + player.h / 2, "#6ed6e0", 16);
     }

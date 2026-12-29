@@ -24,6 +24,7 @@ import {
   spawnEpicVomitStream
 } from "../graphics/ZombieGen.js";
 import { Player } from "../entities/Player.js";
+import { getAbilityForChar } from "../abilities/index.js";
 import {
   updateGygucyferProjectiles,
   drawGygucyferProjectiles
@@ -32,6 +33,8 @@ import {
 const canvas = document.getElementById("game-canvas");
 const ctx = canvas.getContext("2d");
 ctx.imageSmoothingEnabled = false;
+
+const marqueeTextEl = document.getElementById("level-marquee-text");
 
 const W = canvas.width;
 const H = canvas.height;
@@ -42,6 +45,14 @@ const MAX_ZOMBIES_HARD = 9;
 const MAX_VOMIT_BLOBS = 18;
 const MAX_PROJECTILES = 12;
 const MAX_PARTICLES = 90;
+
+const WAVE_CONFIGS = [
+  { wave: 1, targetKills: 6,  speedMult: 1.00, aggroMult: 1.00, maxActive: 4, spawnDelay: 2.5 },
+  { wave: 2, targetKills: 9,  speedMult: 1.18, aggroMult: 1.25, maxActive: 5, spawnDelay: 2.1 },
+  { wave: 3, targetKills: 12, speedMult: 1.36, aggroMult: 1.50, maxActive: 6, spawnDelay: 1.75 },
+  { wave: 4, targetKills: 16, speedMult: 1.54, aggroMult: 1.75, maxActive: 7, spawnDelay: 1.45 },
+  { wave: 5, targetKills: 20, speedMult: 1.75, aggroMult: 2.05, maxActive: 9, spawnDelay: 1.15 }
+];
 
 const CREATURE_LABELS = {
   blobColossus: "BLOB",
@@ -58,8 +69,10 @@ function isPlayableCharacter(ch) {
     id === "norppakid" ||
     id === "norppa_kid" ||
     id === "gygucyfer" ||
+    id.includes("cocker") ||
     name.includes("norppa") ||
-    name.includes("gygucyfer")
+    name.includes("gygucyfer") ||
+    name.includes("cocker")
   );
 }
 
@@ -110,7 +123,13 @@ function createMicroSfx() {
     throw: () => tone("throw", 85, 360, 180, 0.06, "triangle", 0.025),
     hit: () => tone("hit", 65, 175, 62, 0.065, "square", 0.026),
     warp: () => tone("warp", 130, 540, 920, 0.06, "sine", 0.02),
-    powerup: () => tone("powerup", 180, 440, 880, 0.13, "triangle", 0.03)
+    powerup: () => tone("powerup", 180, 440, 880, 0.13, "triangle", 0.03),
+    starStart: () => tone("starStart", 180, 520, 1180, 0.16, "square", 0.03),
+    bonusStart: () => tone("bonusStart", 180, 340, 880, 0.19, "triangle", 0.034),
+    statusEnding: () => tone("statusEnding", 320, 740, 520, 0.065, "triangle", 0.02),
+    lowHp: () => tone("lowHp", 520, 980, 540, 0.095, "square", 0.022),
+    waveClear: () => tone("waveClear", 250, 520, 1040, 0.18, "triangle", 0.035),
+    enrage: () => tone("enrage", 300, 320, 140, 0.22, "sawtooth", 0.032)
   };
 }
 
@@ -154,6 +173,18 @@ let zombieSpawnTimer = 2.6;
 let foodSpawnTimer = 8.5;
 let starSpawnTimer = 9.0;
 
+// Stato Wave (1P) & Last Survivor (2P)
+let currentWaveIndex = 0;
+let waveKills = 0;
+let stageCleared = false;
+let survivorTriggered = false;
+let enrageSpeedMult = 1.0;
+let enrageAggroMult = 1.0;
+let bannerTimer = 0;
+let bannerTitle = "";
+let bannerSubtitle = "";
+let bannerAccent = "#f4c24e";
+
 let arena = {
   wallLeft: 18,
   wallRight: W - 18,
@@ -175,8 +206,148 @@ const wakeUpBtnRect = { x: W / 2 - 34, y: 8, w: 68, h: 16 };
 const confirmYesRect = { x: W / 2 - 54, y: 146, w: 46, h: 20 };
 const confirmNoRect = { x: W / 2 + 8, y: 146, w: 46, h: 20 };
 
+const previewDummies = new Map();
+
+function resolveAbilityForPreview(ch) {
+  const regEntry = bootCtx.registries?.characters?.get?.(ch?.id);
+  if (regEntry?.ability) return regEntry.ability;
+  return getAbilityForChar(ch);
+}
+
+function getPreviewDummy(ch, phase) {
+  const key = ch.id || ch.name;
+  let entry = previewDummies.get(key);
+  if (!entry) {
+    const ability = resolveAbilityForPreview(ch);
+    const dummy = {
+      char: ch,
+      slot: 1,
+      ability,
+      w: ability?.dimensions?.w ?? 14,
+      h: ability?.dimensions?.h ?? 18,
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      facing: 1,
+      grounded: true,
+      alive: true,
+      invuln: 0,
+      starTimer: 0,
+      bonusTimer: 0,
+      chargingAtk2: false,
+      atk2ChargeTime: 0,
+      colors: {
+        primary: ch.colorPrimary || "#6ed6e0",
+        accent: ch.colorAccent || "#f4c24e"
+      },
+      custom: {}
+    };
+    ability?.init?.(dummy);
+    entry = { dummy, ability };
+    previewDummies.set(key, entry);
+  }
+
+  entry.dummy.starTimer = phase === 1 ? 5 : 0;
+  entry.dummy.bonusTimer = phase === 2 ? 5 : 0;
+  return entry;
+}
+
+function getActiveWaveConfig() {
+  return WAVE_CONFIGS[Math.min(currentWaveIndex, WAVE_CONFIGS.length - 1)];
+}
+
+function getActiveDifficulty() {
+  if (modePlayers === 1) {
+    const wc = getActiveWaveConfig();
+    return {
+      speedMult: wc.speedMult,
+      aggroMult: wc.aggroMult,
+      maxActive: wc.maxActive,
+      spawnDelay: wc.spawnDelay
+    };
+  }
+  const timeCap = Math.min(MAX_ZOMBIES_HARD, 4 + Math.floor(worldTime / 20) + (survivorTriggered ? 2 : 0));
+  const baseDelay = Math.max(1.4, (4.4 - worldTime * 0.02) / enrageAggroMult);
+  return {
+    speedMult: enrageSpeedMult,
+    aggroMult: enrageAggroMult,
+    maxActive: timeCap,
+    spawnDelay: baseDelay
+  };
+}
+
 function getCurrentZombieCap() {
-  return Math.min(MAX_ZOMBIES_HARD, 4 + Math.floor(worldTime / 20));
+  return getActiveDifficulty().maxActive;
+}
+
+function setBanner(title, subtitle = "", duration = 3.0, accent = "#f4c24e") {
+  bannerTitle = title;
+  bannerSubtitle = subtitle;
+  bannerTimer = duration;
+  bannerAccent = accent;
+}
+
+function updateMarqueeText() {
+  if (!marqueeTextEl) return;
+  if (state !== "playing") {
+    marqueeTextEl.textContent = "STAGE 1 — X-MAS ZOMBIE NIGHTMARE 2026";
+    return;
+  }
+  if (modePlayers === 1) {
+    const wc = getActiveWaveConfig();
+    marqueeTextEl.textContent = `1P WAVE ${wc.wave}/${WAVE_CONFIGS.length} — SLUG ${waveKills}/${wc.targetKills}`;
+  } else {
+    marqueeTextEl.textContent = survivorTriggered
+      ? "2P INFINITE — SUDDEN DEATH! SLUG IN FURIA"
+      : "2P INFINITE — X-MAS ZOMBIE NIGHTMARE 2026";
+  }
+}
+
+function applyDifficultyToZombie(z) {
+  if (!z) return z;
+  const { speedMult, aggroMult } = getActiveDifficulty();
+  if (Number.isFinite(z.baseSpeed)) z.baseSpeed *= speedMult;
+  if (Number.isFinite(z.vx)) z.vx *= speedMult;
+  if (Number.isFinite(z.spitCooldown)) {
+    z.spitCooldown = Math.max(2.0, z.spitCooldown / aggroMult);
+  }
+  return z;
+}
+
+function registerWaveKill() {
+  if (modePlayers !== 1 || stageCleared) return;
+  const wc = getActiveWaveConfig();
+  waveKills += 1;
+  updateMarqueeText();
+
+  if (waveKills >= wc.targetKills) {
+    if (currentWaveIndex < WAVE_CONFIGS.length - 1) {
+      currentWaveIndex += 1;
+      waveKills = 0;
+      const nextWc = getActiveWaveConfig();
+      sfx.waveClear();
+
+      const p1 = players[0];
+      if (p1?.alive) {
+        p1.hp = Math.min(p1.maxHp, p1.hp + 15);
+        p1.score += 150;
+      }
+
+      setBanner(
+        `WAVE ${nextWc.wave} / ${WAVE_CONFIGS.length}`,
+        nextWc.wave === WAVE_CONFIGS.length ? "ULTIMA ONDATA! SLUG AL MASSIMO!" : "PIÙ VELOCI E PIÙ CATTIVI!",
+        3.0,
+        nextWc.wave === WAVE_CONFIGS.length ? "#e83a48" : "#6ed6e0"
+      );
+      updateMarqueeText();
+    } else {
+      stageCleared = true;
+      sfx.waveClear();
+      state = "gameover";
+      updateMarqueeText();
+    }
+  }
 }
 
 function logThrottledError(tag, err) {
@@ -240,16 +411,19 @@ function killOrCarcassZombie(index, killerPlayer, points = 60, partsCount = 2) {
   const z = zombies[index];
   if (!z) return;
 
+  const wasAlive = !z.isCarcass;
+
   if (killerPlayer) {
     killerPlayer.score += points;
-    recordCreatureKill(killerPlayer, z);
+    if (wasAlive) recordCreatureKill(killerPlayer, z);
   }
   detachZombieParts(z, gameCtx, partsCount);
   sfx.hit();
   gameCtx.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, z.coreColor || "#74c256", 8);
 
-  if (!z.isCarcass) {
+  if (wasAlive) {
     zombies[index] = makeZombieCarcass(z, 7.5);
+    registerWaveKill();
   } else {
     zombies.splice(index, 1);
   }
@@ -462,7 +636,9 @@ const gameCtx = {
         player.y < z.y + z.h &&
         player.y + player.h > z.y
       ) {
+        const wasAlive = !z.isCarcass;
         zombies.splice(i, 1);
+        if (wasAlive) registerWaveKill();
         const carcass = z.isCarcass ? z : makeZombieCarcass(z, 9.0);
         player.grabbedEntity = {
           ...carcass,
@@ -512,12 +688,19 @@ canvas.addEventListener("pointerdown", (e) => {
   }
 
   if (state === "confirmWakeUp") {
-    if (insideRect(pt, confirmYesRect)) state = "gameover";
-    else if (insideRect(pt, confirmNoRect)) state = "playing";
+    if (insideRect(pt, confirmYesRect)) {
+      state = "gameover";
+      updateMarqueeText();
+    } else if (insideRect(pt, confirmNoRect)) {
+      state = "playing";
+    }
     return;
   }
 
-  if (state === "gameover") state = "title";
+  if (state === "gameover") {
+    state = "title";
+    updateMarqueeText();
+  }
 });
 
 function handleActions() {
@@ -592,8 +775,8 @@ function handleActions() {
         } else if (p1.ability?.onBonusActivate) {
           p1.ability.onBonusActivate(p1, gameCtx);
         } else {
-          p1.bonusTimer = 8.0;
-          p1.invuln = 8.0;
+          p1.bonusTimer = 11.5;
+          p1.invuln = 11.5;
         }
       }
       return;
@@ -639,6 +822,7 @@ function handleActions() {
   if (state === "confirmWakeUp") {
     if (input.justPressed("UI_YES") || input.justPressed("UI_CONFIRM") || input.justPressed("P1_ATK1")) {
       state = "gameover";
+      updateMarqueeText();
     } else if (input.justPressed("UI_NO") || input.justPressed("UI_BACK") || input.justPressed("P1_ATK2")) {
       state = "playing";
     }
@@ -648,6 +832,7 @@ function handleActions() {
   if (state === "gameover") {
     if (input.justPressed("UI_CONFIRM") || input.justPressed("UI_RESTART") || input.justPressed("P1_ATK1") || input.justPressed("P2_ATK1")) {
       state = "title";
+      updateMarqueeText();
     }
   }
 }
@@ -670,9 +855,16 @@ function startGame() {
   state = "playing";
   worldTime = 0;
   scrollSpeed = 0;
-  zombieSpawnTimer = 2.6;
+  zombieSpawnTimer = 2.0;
   foodSpawnTimer = 8.5;
   starSpawnTimer = 9.0;
+
+  currentWaveIndex = 0;
+  waveKills = 0;
+  stageCleared = false;
+  survivorTriggered = false;
+  enrageSpeedMult = 1.0;
+  enrageAggroMult = 1.0;
 
   background.randomizeTheme();
   buildMazeArena();
@@ -702,6 +894,14 @@ function startGame() {
       walkerAbomination: 0
     };
   }
+
+  if (modePlayers === 1) {
+    const wc = getActiveWaveConfig();
+    setBanner(`WAVE 1 / ${WAVE_CONFIGS.length}`, `ELIMINA ${wc.targetKills} SLUG!`, 2.6, "#f4c24e");
+  } else {
+    setBanner("2P INFINITE MODE", "SOPRAVVIVI PIÙ A LUNGO DEL TUO BRO!", 2.6, "#6ed6e0");
+  }
+  updateMarqueeText();
 }
 
 function getPlayerInput(slot) {
@@ -829,14 +1029,16 @@ function updateThrownEntities(dt) {
         const z = zombies[j];
         if (z.hyperspaceLaunch) continue;
         if (te.x < z.x + z.w && te.x + te.w > z.x && te.y < z.y + z.h && te.y + te.h > z.y) {
+          const wasAlive = !z.isCarcass;
           if (te.thrownByPlayer) {
             te.thrownByPlayer.score += 75;
-            recordCreatureKill(te.thrownByPlayer, z);
+            if (wasAlive) recordCreatureKill(te.thrownByPlayer, z);
           }
           detachZombieParts(z, gameCtx, 2);
           sfx.hit();
           gameCtx.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, z.coreColor, 8);
           zombies.splice(j, 1);
+          if (wasAlive) registerWaveKill();
         }
       }
 
@@ -912,7 +1114,7 @@ function updateVomitBlobs(dt) {
       vb.y = GROUND_Y - hitH;
       vb.vy = 0;
       if (vb.hatchesIntoZombie && zombies.length < cap) {
-        const hatched = spawnZombie(W, GROUND_Y, platforms, arena, worldTime, zombies);
+        const hatched = applyDifficultyToZombie(spawnZombie(W, GROUND_Y, platforms, arena, worldTime, zombies));
         hatched.x = Math.max(arena.wallLeft + 10, Math.min(arena.wallRight - 24, vb.x));
         hatched.y = GROUND_Y - hatched.h;
         hatched.spawnMode = "floorHand";
@@ -934,17 +1136,46 @@ function updateVomitBlobs(dt) {
   }
 }
 
+function checkTwoPlayerSurvivorEnrage() {
+  if (modePlayers !== 2 || survivorTriggered || players.length < 2) return;
+  const alivePlayers = players.filter((p) => p.alive);
+  const deadPlayers = players.filter((p) => !p.alive);
+  if (alivePlayers.length === 1 && deadPlayers.length === 1) {
+    survivorTriggered = true;
+    enrageSpeedMult = 1.45;
+    enrageAggroMult = 1.65;
+
+    for (const z of zombies) {
+      if (z.isCarcass) continue;
+      if (Number.isFinite(z.baseSpeed)) z.baseSpeed *= enrageSpeedMult;
+      if (Number.isFinite(z.vx)) z.vx *= enrageSpeedMult;
+      if (Number.isFinite(z.spitCooldown)) z.spitCooldown = Math.max(1.8, z.spitCooldown / enrageAggroMult);
+    }
+
+    const deadName = deadPlayers[0].char.name.toUpperCase();
+    sfx.enrage();
+    setBanner(
+      `SEI SOPRAVVISSUTO A ${deadName}...`,
+      "PER QUANTO ANCORA TE LA CAVERAI?",
+      4.5,
+      "#e83a48"
+    );
+    updateMarqueeText();
+  }
+}
+
 function updatePlaying(dt) {
   worldTime += dt;
+  if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - dt);
   updateWeather(dt);
 
-  const cap = getCurrentZombieCap();
+  const diff = getActiveDifficulty();
   zombieSpawnTimer -= dt;
   if (zombieSpawnTimer <= 0) {
-    const baseDelay = Math.max(2.0, 4.6 - worldTime * 0.02);
-    zombieSpawnTimer = baseDelay + Math.random() * 1.4;
-    if (zombies.length < cap) {
-      zombies.push(spawnZombie(W, GROUND_Y, platforms, arena, worldTime, zombies));
+    zombieSpawnTimer = diff.spawnDelay + Math.random() * 0.9;
+    if (zombies.length < diff.maxActive) {
+      const z = applyDifficultyToZombie(spawnZombie(W, GROUND_Y, platforms, arena, worldTime, zombies));
+      zombies.push(z);
     }
   }
 
@@ -962,6 +1193,7 @@ function updatePlaying(dt) {
     }
   }
 
+  let anyLowHp = false;
   for (const p of players) {
     if (!p.alive) continue;
     p.update(dt, getPlayerInput(p.slot), gameCtx);
@@ -974,6 +1206,13 @@ function updatePlaying(dt) {
       p.launchTimer = Math.max(0, p.launchTimer - dt);
       if (p.launchTimer === 0) p.launchedBySlot = null;
     }
+    if (p.hp > 0 && p.hp / p.maxHp <= 0.25) {
+      anyLowHp = true;
+    }
+  }
+
+  if (anyLowHp) {
+    sfx.lowHp();
   }
 
   updateGygucyferProjectiles(dt, gameCtx);
@@ -1009,17 +1248,17 @@ function updatePlaying(dt) {
         if (s.kind === "bonus") {
           if (p.ability?.onBonusActivate) p.ability.onBonusActivate(p, gameCtx);
           else {
-            p.bonusTimer = 8.0;
-            p.invuln = Math.max(p.invuln, 8.0);
-            sfx.powerup();
+            p.bonusTimer = 11.5;
+            p.invuln = Math.max(p.invuln, 11.5);
+            sfx.bonusStart();
           }
           p.score += 100;
         } else {
           if (p.ability?.onStarActivate) p.ability.onStarActivate(p, gameCtx);
           else {
-            p.starTimer = 5.5;
-            p.invuln = 5.5;
-            sfx.powerup();
+            p.starTimer = 9.5;
+            p.invuln = 9.5;
+            sfx.starStart();
           }
         }
         collected = true;
@@ -1141,6 +1380,27 @@ function updatePlaying(dt) {
       z.x += z.vx * dt;
       z.y += z.vy * dt;
       z.vy += GRAVITY * 0.65 * dt;
+
+      if (z.splatOnWall) {
+        const hitArenaWall = z.x <= arena.wallLeft + 1 || z.x + z.w >= arena.wallRight - 1;
+        const hitInnerWall = (arena.walls || []).some(
+          (w) => z.x + z.w > w.x && z.x < w.x + w.w && z.y + z.h > w.y && z.y < w.y + w.h
+        );
+        if (hitArenaWall || hitInnerWall) {
+          const killer = z.kickedByPlayer || null;
+          if (killer) {
+            killer.score += 85;
+            recordCreatureKill(killer, z);
+          }
+          detachZombieParts(z, gameCtx, 3);
+          sfx.hit();
+          gameCtx.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, "#e83a48", 12);
+          zombies.splice(i, 1);
+          registerWaveKill();
+          continue;
+        }
+      }
+
       resolveEntityMazeCollisions(z, false);
 
       for (const p of players) {
@@ -1166,6 +1426,7 @@ function updatePlaying(dt) {
           z.vy = 0;
           z.vx = 0;
           z.flyingFromKick = false;
+          z.splatOnWall = false;
           z.flipped90 = true;
           z.stunTimer = 2.6;
         }
@@ -1213,13 +1474,13 @@ function updatePlaying(dt) {
       if (z.archetype === "spitter" && projectiles.length < MAX_PROJECTILES) {
         z.spitCooldown -= dt;
         if (z.spitCooldown <= 0 && z.x > arena.wallLeft + 20 && z.x < arena.wallRight - 20) {
-          z.spitCooldown = 7.5 + Math.random() * 4.5;
+          z.spitCooldown = Math.max(2.2, (7.5 + Math.random() * 4.5) / diff.aggroMult);
           spawnEpicVomitStream(z, gameCtx, worldTime);
           const dir = z.vx >= 0 ? 1 : -1;
           projectiles.push({
             x: z.x + z.w / 2,
             y: z.y + 4,
-            vx: dir * 75,
+            vx: dir * (75 * diff.speedMult),
             vy: -14,
             color: "#74ff42"
           });
@@ -1300,9 +1561,13 @@ function updatePlaying(dt) {
     if (pt.life <= 0) particles.splice(i, 1);
   }
 
+  checkTwoPlayerSurvivorEnrage();
   camera.update(players);
 
-  if (players.length > 0 && players.every((p) => !p.alive)) state = "gameover";
+  if (players.length > 0 && players.every((p) => !p.alive)) {
+    state = "gameover";
+    updateMarqueeText();
+  }
 }
 
 function drawStarShape(ctx, cx, cy, spikes, outerRadius, innerRadius, fillStyle) {
@@ -1323,24 +1588,111 @@ function drawStarShape(ctx, cx, cy, spikes, outerRadius, innerRadius, fillStyle)
   ctx.restore();
 }
 
+function drawMiniStarBadge(ctx, x, y, color) {
+  drawStarShape(ctx, x, y, 5, 4.5, 2.0, color);
+}
+
+function drawSelectPreviewSprite(ctx, ch, cx, cy, phase, time) {
+  const { dummy, ability } = getPreviewDummy(ch, phase);
+
+  if (typeof ability?.onDraw === "function") {
+    ctx.save();
+    const scale = phase === 1 ? 1.05 : 0.96;
+    ctx.translate(cx - (dummy.w * scale) / 2, cy - (dummy.h * scale) / 2 + 4);
+    ctx.scale(scale, scale);
+    try {
+      ability.onDraw(dummy, ctx, time);
+      ctx.restore();
+      if (phase === 1) drawMiniStarBadge(ctx, cx + 34, cy - 14, "#f4c24e");
+      if (phase === 2) drawMiniStarBadge(ctx, cx + 34, cy - 14, "#38bdf8");
+      return;
+    } catch (_) {
+      ctx.restore();
+    }
+  }
+
+  const isZioCocker =
+    String(ch.id || "").toLowerCase().includes("cocker") ||
+    String(ch.name || "").toLowerCase().includes("cocker");
+
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  if (phase === 1) {
+    ctx.scale(1.18, 1.24);
+  } else if (phase === 2) {
+    ctx.fillStyle = "rgba(56, 189, 248, 0.28)";
+    ctx.beginPath();
+    ctx.arc(0, 0, 15, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const bob = Math.sin(time * 8) * 1.4;
+  ctx.translate(0, bob);
+
+  if (isZioCocker) {
+    const primary = phase === 1 ? "#f4c24e" : phase === 2 ? "#38bdf8" : (ch.colorPrimary || "#e83a48");
+    const accent = phase === 2 ? "#ffe66d" : (ch.colorAccent || "#f4c24e");
+
+    ctx.fillStyle = primary;
+    ctx.fillRect(-7, -8, 14, 18);
+    ctx.fillStyle = accent;
+    ctx.fillRect(-4, -13, 3, 5);
+    ctx.fillRect(-1, -15, 3, 7);
+    ctx.fillRect(2, -12, 3, 4);
+    ctx.fillStyle = "#f4c24e";
+    ctx.fillRect(7, -5, 5, 3);
+    ctx.fillStyle = "#0c0e16";
+    ctx.fillRect(3, -5, 2, 2);
+  } else {
+    const primary = phase === 2 ? "#2563eb" : (ch.colorPrimary || "#6ed6e0");
+    const accent = phase === 1 ? "#f4c24e" : phase === 2 ? "#38bdf8" : (ch.colorAccent || "#f4c24e");
+
+    ctx.fillStyle = primary;
+    ctx.fillRect(-8, -12, 16, 26);
+    ctx.fillStyle = accent;
+    ctx.fillRect(-8, -12, 16, 6);
+    ctx.fillStyle = "#0c0e16";
+    ctx.fillRect(-4, -2, 2, 2);
+    ctx.fillRect(2, -2, 2, 2);
+  }
+
+  ctx.restore();
+
+  if (phase === 1) drawMiniStarBadge(ctx, cx + 34, cy - 14, "#f4c24e");
+  if (phase === 2) drawMiniStarBadge(ctx, cx + 34, cy - 14, "#38bdf8");
+}
+
+function wrapCanvasLines(ctx, text, maxWidth) {
+  const words = String(text || "").split(" ");
+  const lines = [];
+  let current = "";
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      if (current) lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
 function drawRoosterHeadIcon(ctx, x, y, color = "#e83a48", scale = 4) {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
 
   ctx.fillStyle = color;
-  // Cresta
   ctx.fillRect(6, -14, 4, 4);
   ctx.fillRect(10, -16, 4, 5);
   ctx.fillRect(14, -13, 3, 4);
-  // Testa + collo stilizzato
   ctx.fillRect(4, -10, 13, 9);
   ctx.fillRect(2, -4, 11, 7);
-  // Becco
   ctx.fillRect(17, -8, 5, 3);
-  // Bargiglio
   ctx.fillRect(14, -4, 3, 5);
-  // Occhio negativo
   ctx.fillStyle = "#0c0e16";
   ctx.fillRect(13, -8, 2, 2);
   ctx.restore();
@@ -1370,10 +1722,10 @@ function drawTitle() {
 
   ctx.fillStyle = modePlayers === 1 ? "#f4c24e" : "#eef6ff";
   ctx.font = "11px monospace";
-  ctx.fillText(modePlayers === 1 ? "▶ [1] 1 PLAYER" : "  [1] 1 PLAYER", W / 2 - 75, 152);
+  ctx.fillText(modePlayers === 1 ? "▶ [1] 1P WAVES" : "  [1] 1P WAVES", W / 2 - 75, 152);
 
   ctx.fillStyle = modePlayers === 2 ? "#6ed6e0" : "#eef6ff";
-  ctx.fillText(modePlayers === 2 ? "▶ [2] 2 PLAYERS" : "  [2] 2 PLAYERS", W / 2 + 75, 152);
+  ctx.fillText(modePlayers === 2 ? "▶ [2] 2P INFINITE" : "  [2] 2P INFINITE", W / 2 + 75, 152);
 
   ctx.fillStyle = "#6ed6e0";
   ctx.font = "9px monospace";
@@ -1420,17 +1772,22 @@ function drawSelect() {
       ctx.strokeRect(x, y, cardW, cardH);
     }
 
-    ctx.fillStyle = ch.colorPrimary;
-    ctx.fillRect(x + cardW / 2 - 8, y + 12, 16, 26);
-    ctx.fillStyle = ch.colorAccent;
-    ctx.fillRect(x + cardW / 2 - 8, y + 12, 16, 6);
+    const phase = Math.floor(worldTime / 1.5) % 3;
+    const phaseLabel = phase === 0 ? "IDLE" : phase === 1 ? "STAR" : "BONUS";
+    drawSelectPreviewSprite(ctx, ch, x + cardW / 2, y + 26, playable ? phase : 0, worldTime);
+
+    if (playable) {
+      ctx.fillStyle = phase === 1 ? "#f4c24e" : phase === 2 ? "#38bdf8" : "#a4b6ce";
+      ctx.font = "bold 7px monospace";
+      ctx.fillText(phaseLabel, x + cardW / 2, y + 46);
+    }
 
     ctx.fillStyle = "#eef6ff";
     ctx.font = "bold 9px monospace";
-    ctx.fillText(ch.name.toUpperCase(), x + cardW / 2, y + 54);
+    ctx.fillText(ch.name.toUpperCase(), x + cardW / 2, y + 57);
     ctx.fillStyle = "#a4b6ce";
     ctx.font = "8px monospace";
-    ctx.fillText(ch.style, x + cardW / 2, y + 66);
+    ctx.fillText(ch.style, x + cardW / 2, y + 69);
 
     if (isP1) {
       ctx.fillStyle = "#f4c24e";
@@ -1466,10 +1823,14 @@ function drawPlaying() {
   camera.apply(ctx);
   drawArenaBorders();
 
-  // 1. Player dietro la neve
+  // 1. Player dietro la neve (con lampeggio nell'ultimo quarto di vita)
   for (const p of players) {
     ctx.save();
     try {
+      const isLowHp = p.alive && p.hp > 0 && p.hp / p.maxHp <= 0.25;
+      if (isLowHp && Math.floor(worldTime * 12) % 2 === 0) {
+        ctx.globalAlpha = 0.35;
+      }
       p.draw(ctx, worldTime);
     } catch (err) {
       logThrottledError("player.draw fallback:", err);
@@ -1490,13 +1851,11 @@ function drawPlaying() {
     drawFoodItem(ctx, f.item, f.x, f.y, worldTime);
   }
 
-  // Stelle gialla (Star) e blu (Bonus)
   for (const s of starPickups) {
     const color = s.kind === "bonus" ? "#38bdf8" : "#f4c24e";
     drawStarShape(ctx, Math.round(s.x + 4), Math.round(s.y + 4), 5, 6, 2.6, color);
   }
 
-  // Blob/residui di vomito: quadrato pieno senza doppio bordo
   for (const vb of vomitBlobs) {
     const bw = Math.round(vb.w || 10);
     const bh = Math.round(vb.h || 7);
@@ -1531,7 +1890,6 @@ function drawPlaying() {
     ctx.fillRect(Math.round(pr.x), Math.round(pr.y), 5, 5);
   }
 
-  // Particelle originali (intatte)
   for (const pt of particles) {
     ctx.fillStyle = pt.color;
     ctx.fillRect(Math.round(pt.x), Math.round(pt.y), 2, 2);
@@ -1543,14 +1901,24 @@ function drawPlaying() {
   ctx.textAlign = "left";
   players.forEach((p, idx) => {
     const x = idx === 0 ? 24 : W - 160;
+    const lowHp = p.alive && p.hp > 0 && p.hp / p.maxHp <= 0.25;
+    const lowHpFlash = lowHp && Math.floor(worldTime * 10) % 2 === 0;
+
     ctx.fillStyle = "#0c0e16";
     ctx.fillRect(x, 8, 136, 28);
-    ctx.fillStyle = "#eef6ff";
+    if (lowHpFlash) {
+      ctx.strokeStyle = "#ff4d5a";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x, 8, 136, 28);
+    }
+
+    ctx.fillStyle = p.alive ? "#eef6ff" : "#7a869a";
     ctx.font = "bold 8px monospace";
     ctx.fillText(`P${p.slot} ${p.char.name.toUpperCase()} ${Math.floor(p.score)}pt`, x + 5, 19);
+
     ctx.fillStyle = "#242b3a";
     ctx.fillRect(x + 5, 23, 126, 6);
-    ctx.fillStyle = p.hp > 35 ? "#74c256" : "#e83a48";
+    ctx.fillStyle = lowHpFlash ? "#ffffff" : p.hp > 35 ? "#74c256" : "#e83a48";
     ctx.fillRect(x + 5, 23, Math.round(126 * (p.hp / p.maxHp)), 6);
   });
 
@@ -1563,6 +1931,38 @@ function drawPlaying() {
   ctx.textAlign = "center";
   ctx.font = "bold 8px monospace";
   ctx.fillText("WAKE UP", wakeUpBtnRect.x + wakeUpBtnRect.w / 2, wakeUpBtnRect.y + 11);
+
+  if (modePlayers === 1) {
+    const wc = getActiveWaveConfig();
+    ctx.fillStyle = "rgba(12, 14, 22, 0.8)";
+    ctx.fillRect(W / 2 - 58, 27, 116, 13);
+    ctx.fillStyle = "#6ed6e0";
+    ctx.font = "bold 8px monospace";
+    ctx.fillText(`WAVE ${wc.wave}/${WAVE_CONFIGS.length} • SLUG ${waveKills}/${wc.targetKills}`, W / 2, 36);
+  }
+
+  if (bannerTimer > 0 && bannerTitle) {
+    const alpha = Math.min(1, bannerTimer * 2);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = "rgba(10, 13, 22, 0.88)";
+    ctx.fillRect(34, 52, W - 68, 42);
+    ctx.strokeStyle = bannerAccent;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(34, 52, W - 68, 42);
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = bannerAccent;
+    ctx.font = "bold 11px monospace";
+    ctx.fillText(bannerTitle, W / 2, 70);
+
+    if (bannerSubtitle) {
+      ctx.fillStyle = "#eef6ff";
+      ctx.font = "bold 8.5px monospace";
+      ctx.fillText(bannerSubtitle, W / 2, 85);
+    }
+    ctx.restore();
+  }
 }
 
 function drawConfirmWakeUp() {
@@ -1620,18 +2020,24 @@ function drawGameOver() {
 
   ctx.fillStyle = "rgba(12, 14, 22, 0.88)";
   ctx.fillRect(28, 24, W - 56, H - 48);
-  ctx.strokeStyle = "#f4c24e";
+  ctx.strokeStyle = stageCleared ? "#74c256" : "#f4c24e";
   ctx.lineWidth = 2;
   ctx.strokeRect(28, 24, W - 56, H - 48);
 
   ctx.textAlign = "center";
-  ctx.fillStyle = "#e83a48";
-  ctx.font = "bold 24px monospace";
-  ctx.fillText("WAKE UP!", W / 2, 56);
+  ctx.fillStyle = stageCleared ? "#74c256" : "#e83a48";
+  ctx.font = "bold 22px monospace";
+  ctx.fillText(stageCleared ? "STAGE CLEAR!" : "WAKE UP!", W / 2, 54);
 
   ctx.fillStyle = "#a4b6ce";
   ctx.font = "8px monospace";
-  ctx.fillText("SCREENSHOT RESULT • MARGALLO'S BROS: X-MAS ZOMBIE NIGHTMARE 2026", W / 2, 70);
+  ctx.fillText(
+    stageCleared
+      ? `TUTTE LE ${WAVE_CONFIGS.length} WAVE COMPLETATE • MARGALLO'S BROS`
+      : "SCREENSHOT RESULT • MARGALLO'S BROS: X-MAS ZOMBIE NIGHTMARE 2026",
+    W / 2,
+    68
+  );
 
   players.forEach((p, idx) => {
     const baseY = idx === 0 ? 92 : 148;
@@ -1642,11 +2048,24 @@ function drawGameOver() {
       W / 2,
       baseY
     );
+
     ctx.fillStyle = "#6ed6e0";
-    ctx.font = "8px monospace";
-    ctx.fillText(`MANGIATO: ${formatEatenSummary(p)}`, W / 2, baseY + 13);
+    ctx.font = "7px monospace";
+    const eatenText = `MANGIATO: ${formatEatenSummary(p)}`;
+    const wrappedEaten = wrapCanvasLines(ctx, eatenText, W - 86);
+    const maxLines = 2;
+    const offset =
+      wrappedEaten.length > maxLines
+        ? Math.floor(worldTime * 0.8) % (wrappedEaten.length - maxLines + 1)
+        : 0;
+    const visibleLines = wrappedEaten.slice(offset, offset + maxLines);
+    visibleLines.forEach((line, lIdx) => {
+      ctx.fillText(line, W / 2, baseY + 12 + lIdx * 9);
+    });
+
     ctx.fillStyle = "#74c256";
-    ctx.fillText(`KILL: ${formatKillsSummary(p)}`, W / 2, baseY + 25);
+    ctx.font = "8px monospace";
+    ctx.fillText(`KILL: ${formatKillsSummary(p)}`, W / 2, baseY + 12 + maxLines * 9 + 3);
   });
 
   ctx.fillStyle = "#eef6ff";

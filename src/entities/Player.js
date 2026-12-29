@@ -113,6 +113,14 @@ export class Player {
     if (this.bonusTimer > 0) this.bonusTimer = Math.max(0, this.bonusTimer - dt);
     if (this.attack1Cooldown > 0) this.attack1Cooldown = Math.max(0, this.attack1Cooldown - dt);
 
+    if (
+      this.alive &&
+      ((this.starTimer > 0 && this.starTimer <= 2.5) ||
+        (this.bonusTimer > 0 && this.bonusTimer <= 2.5))
+    ) {
+      game?.sfx?.statusEnding?.();
+    }
+
     if (this.chargingAtk2) {
       this.atk2ChargeTime += dt;
     }
@@ -128,7 +136,10 @@ export class Player {
     const handledMovement = this.ability?.onUpdate?.(this, dt, input, game) === true;
 
     if (!handledMovement) {
-      const moveSpeed = (this.char.speed ?? 125) * (this.starTimer > 0 ? 1.2 : 1.0);
+      const customSpeedMult = this.ability?.getSpeedMultiplier
+        ? this.ability.getSpeedMultiplier(this)
+        : (this.starTimer > 0 ? 1.2 : 1.0);
+      const moveSpeed = (this.char.speed ?? 125) * customSpeedMult;
       const accel = this.grounded ? 14 : 8;
 
       let targetVx = 0;
