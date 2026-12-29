@@ -47,11 +47,11 @@ const MAX_PROJECTILES = 12;
 const MAX_PARTICLES = 90;
 
 const WAVE_CONFIGS = [
-  { wave: 1, targetKills: 6,  speedMult: 1.00, aggroMult: 1.00, maxActive: 4, spawnDelay: 2.5 },
-  { wave: 2, targetKills: 9,  speedMult: 1.18, aggroMult: 1.25, maxActive: 5, spawnDelay: 2.1 },
-  { wave: 3, targetKills: 12, speedMult: 1.36, aggroMult: 1.50, maxActive: 6, spawnDelay: 1.75 },
-  { wave: 4, targetKills: 16, speedMult: 1.54, aggroMult: 1.75, maxActive: 7, spawnDelay: 1.45 },
-  { wave: 5, targetKills: 20, speedMult: 1.75, aggroMult: 2.05, maxActive: 9, spawnDelay: 1.15 }
+  { wave: 1, targetKills: 12, speedMult: 1.00, aggroMult: 1.00, maxActive: 4, spawnDelay: 2.3 },
+  { wave: 2, targetKills: 18, speedMult: 1.18, aggroMult: 1.25, maxActive: 5, spawnDelay: 1.9 },
+  { wave: 3, targetKills: 24, speedMult: 1.36, aggroMult: 1.50, maxActive: 6, spawnDelay: 1.6 },
+  { wave: 4, targetKills: 32, speedMult: 1.54, aggroMult: 1.75, maxActive: 7, spawnDelay: 1.35 },
+  { wave: 5, targetKills: 40, speedMult: 1.75, aggroMult: 2.05, maxActive: 9, spawnDelay: 1.05 }
 ];
 
 const CREATURE_LABELS = {
@@ -176,6 +176,7 @@ let starSpawnTimer = 9.0;
 // Stato Wave (1P) & Last Survivor (2P)
 let currentWaveIndex = 0;
 let waveKills = 0;
+let waveClearPauseTimer = 0;
 let stageCleared = false;
 let survivorTriggered = false;
 let enrageSpeedMult = 1.0;
@@ -281,6 +282,27 @@ function getCurrentZombieCap() {
   return getActiveDifficulty().maxActive;
 }
 
+function countActiveAliveZombies() {
+  let count = 0;
+  for (const z of zombies) {
+    if (!z.isCarcass && !z.hyperspaceLaunch) count += 1;
+  }
+  for (const te of thrownEntities) {
+    if (te.isZombie && !te.isCarcass) count += 1;
+  }
+  for (const p of players) {
+    if (p.grabbedEntity?.isZombie && !p.grabbedEntity.isCarcass) count += 1;
+  }
+  return count;
+}
+
+function getWaveRemainingToSpawn() {
+  if (modePlayers !== 1 || stageCleared || waveClearPauseTimer > 0) return 0;
+  const wc = getActiveWaveConfig();
+  const committed = waveKills + countActiveAliveZombies();
+  return Math.max(0, wc.targetKills - committed);
+}
+
 function setBanner(title, subtitle = "", duration = 3.0, accent = "#f4c24e") {
   bannerTitle = title;
   bannerSubtitle = subtitle;
@@ -296,7 +318,10 @@ function updateMarqueeText() {
   }
   if (modePlayers === 1) {
     const wc = getActiveWaveConfig();
-    marqueeTextEl.textContent = `1P WAVE ${wc.wave}/${WAVE_CONFIGS.length} — SLUG ${waveKills}/${wc.targetKills}`;
+    const left = Math.max(0, wc.targetKills - waveKills);
+    marqueeTextEl.textContent = waveClearPauseTimer > 0
+      ? `WAVE ${wc.wave} CLEARED!`
+      : `1P WAVE ${wc.wave}/${WAVE_CONFIGS.length} — RESTANO ${left} SLUG`;
   } else {
     marqueeTextEl.textContent = survivorTriggered
       ? "2P INFINITE — SUDDEN DEATH! SLUG IN FURIA"
@@ -316,29 +341,20 @@ function applyDifficultyToZombie(z) {
 }
 
 function registerWaveKill() {
-  if (modePlayers !== 1 || stageCleared) return;
+  if (modePlayers !== 1 || stageCleared || waveClearPauseTimer > 0) return;
   const wc = getActiveWaveConfig();
-  waveKills += 1;
+  waveKills = Math.min(wc.targetKills, waveKills + 1);
   updateMarqueeText();
 
   if (waveKills >= wc.targetKills) {
     if (currentWaveIndex < WAVE_CONFIGS.length - 1) {
-      currentWaveIndex += 1;
-      waveKills = 0;
-      const nextWc = getActiveWaveConfig();
+      waveClearPauseTimer = 1.65;
       sfx.waveClear();
-
-      const p1 = players[0];
-      if (p1?.alive) {
-        p1.hp = Math.min(p1.maxHp, p1.hp + 15);
-        p1.score += 150;
-      }
-
       setBanner(
-        `WAVE ${nextWc.wave} / ${WAVE_CONFIGS.length}`,
-        nextWc.wave === WAVE_CONFIGS.length ? "ULTIMA ONDATA! SLUG AL MASSIMO!" : "PIÙ VELOCI E PIÙ CATTIVI!",
-        3.0,
-        nextWc.wave === WAVE_CONFIGS.length ? "#e83a48" : "#6ed6e0"
+        `WAVE ${wc.wave} CLEARED!`,
+        "PREPARATI ALLA PROSSIMA ONDATA...",
+        1.65,
+        "#74c256"
       );
       updateMarqueeText();
     } else {
@@ -454,6 +470,7 @@ const gameCtx = {
   commentary,
   sfx,
   registries: bootCtx.registries,
+  registerWaveKill,
   get scrollSpeed() { return scrollSpeed; },
   get platforms() { return platforms; },
   get arena() { return arena; },
@@ -480,6 +497,7 @@ const gameCtx = {
   spawnVomitBarrage(sourceZombie, count = 7, zombieEggCount = 1) {
     const cap = getCurrentZombieCap();
     if (zombies.length >= cap) return;
+    if (modePlayers === 1 && getWaveRemainingToSpawn() <= 0) return;
 
     const baseDir = (sourceZombie.vx ?? -1) >= 0 ? 1 : -1;
     const originX = sourceZombie.x + sourceZombie.coreW / 2 + baseDir * 5;
@@ -490,7 +508,8 @@ const gameCtx = {
     sourceZombie.vomitJetDir = baseDir;
     sourceZombie.vomitJetSeed = worldTime + Math.random() * 10;
 
-    const availableSlots = Math.max(0, cap - zombies.length);
+    const remainingSlots = modePlayers === 1 ? getWaveRemainingToSpawn() : (cap - zombies.length);
+    const availableSlots = Math.max(0, Math.min(cap - zombies.length, remainingSlots));
     const eggsToSpawn = Math.min(zombieEggCount, availableSlots, 2);
 
     for (let i = 0; i < count; i++) {
@@ -855,12 +874,13 @@ function startGame() {
   state = "playing";
   worldTime = 0;
   scrollSpeed = 0;
-  zombieSpawnTimer = 2.0;
+  zombieSpawnTimer = 1.6;
   foodSpawnTimer = 8.5;
   starSpawnTimer = 9.0;
 
   currentWaveIndex = 0;
   waveKills = 0;
+  waveClearPauseTimer = 0;
   stageCleared = false;
   survivorTriggered = false;
   enrageSpeedMult = 1.0;
@@ -1070,6 +1090,8 @@ function updateThrownEntities(dt) {
 
 function updateVomitBlobs(dt) {
   const cap = getCurrentZombieCap();
+  const canHatch = modePlayers !== 1 || getWaveRemainingToSpawn() > 0;
+
   for (let i = vomitBlobs.length - 1; i >= 0; i--) {
     const vb = vomitBlobs[i];
     vb.life -= dt;
@@ -1113,7 +1135,7 @@ function updateVomitBlobs(dt) {
     if (!vb.grounded && vb.y + hitH >= GROUND_Y) {
       vb.y = GROUND_Y - hitH;
       vb.vy = 0;
-      if (vb.hatchesIntoZombie && zombies.length < cap) {
+      if (vb.hatchesIntoZombie && canHatch && zombies.length < cap) {
         const hatched = applyDifficultyToZombie(spawnZombie(W, GROUND_Y, platforms, arena, worldTime, zombies));
         hatched.x = Math.max(arena.wallLeft + 10, Math.min(arena.wallRight - 24, vb.x));
         hatched.y = GROUND_Y - hatched.h;
@@ -1169,11 +1191,38 @@ function updatePlaying(dt) {
   if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - dt);
   updateWeather(dt);
 
+  // Pausa "WAVE CLEARED!" prima di passare alla wave successiva
+  if (modePlayers === 1 && waveClearPauseTimer > 0) {
+    waveClearPauseTimer = Math.max(0, waveClearPauseTimer - dt);
+    if (waveClearPauseTimer === 0) {
+      currentWaveIndex += 1;
+      waveKills = 0;
+      zombieSpawnTimer = 0.8;
+      const nextWc = getActiveWaveConfig();
+
+      const p1 = players[0];
+      if (p1?.alive) {
+        p1.hp = Math.min(p1.maxHp, p1.hp + 15);
+        p1.score += 150;
+      }
+
+      setBanner(
+        `WAVE ${nextWc.wave} / ${WAVE_CONFIGS.length}`,
+        nextWc.wave === WAVE_CONFIGS.length ? "ULTIMA ONDATA! SLUG AL MASSIMO!" : "PIÙ VELOCI E PIÙ CATTIVI!",
+        2.8,
+        nextWc.wave === WAVE_CONFIGS.length ? "#e83a48" : "#6ed6e0"
+      );
+      updateMarqueeText();
+    }
+  }
+
   const diff = getActiveDifficulty();
+  const remainingToSpawn = modePlayers === 1 ? getWaveRemainingToSpawn() : 999;
+
   zombieSpawnTimer -= dt;
   if (zombieSpawnTimer <= 0) {
-    zombieSpawnTimer = diff.spawnDelay + Math.random() * 0.9;
-    if (zombies.length < diff.maxActive) {
+    zombieSpawnTimer = diff.spawnDelay + Math.random() * 0.8;
+    if (remainingToSpawn > 0 && zombies.length < diff.maxActive) {
       const z = applyDifficultyToZombie(spawnZombie(W, GROUND_Y, platforms, arena, worldTime, zombies));
       zombies.push(z);
     }
@@ -1295,6 +1344,7 @@ function updatePlaying(dt) {
       z.y += z.vy * dt;
       if (z.y + z.h < -36) {
         zombies.splice(i, 1);
+        registerWaveKill();
       }
       continue;
     }
@@ -1935,10 +1985,16 @@ function drawPlaying() {
   if (modePlayers === 1) {
     const wc = getActiveWaveConfig();
     ctx.fillStyle = "rgba(12, 14, 22, 0.8)";
-    ctx.fillRect(W / 2 - 58, 27, 116, 13);
-    ctx.fillStyle = "#6ed6e0";
+    ctx.fillRect(W / 2 - 64, 27, 128, 13);
+    ctx.fillStyle = waveClearPauseTimer > 0 ? "#74c256" : "#6ed6e0";
     ctx.font = "bold 8px monospace";
-    ctx.fillText(`WAVE ${wc.wave}/${WAVE_CONFIGS.length} • SLUG ${waveKills}/${wc.targetKills}`, W / 2, 36);
+    ctx.fillText(
+      waveClearPauseTimer > 0
+        ? `WAVE ${wc.wave} CLEARED!`
+        : `WAVE ${wc.wave}/${WAVE_CONFIGS.length} • ${waveKills}/${wc.targetKills}`,
+      W / 2,
+      36
+    );
   }
 
   if (bannerTimer > 0 && bannerTitle) {
