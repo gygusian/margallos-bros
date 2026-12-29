@@ -47,7 +47,7 @@ function syncFsUi() {
 }
 
 fsBtn?.addEventListener("click", async () => {
-  const target = document.getElementById("game-shell") || document.documentElement;
+  const target = document.documentElement;
   const currentFs = getFullscreenElement();
 
   try {
