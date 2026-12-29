@@ -12,8 +12,9 @@
   </div>
 
   <div id="touch-controls" aria-label="Controlli arcade 2 giocatori">
-    <!-- PLAYER 1 (sinistra): Joystick + Salto / F G -->
+    <!-- PLAYER 1 (sinistra): Maniglia + Joystick + Salto / F G -->
     <div class="player-pad p1-pad" aria-label="Player 1">
+      <button type="button" class="pad-handle" aria-label="Sposta plancia Player 1" title="Trascina plancia">⋮⋮</button>
       <div class="dpad">
         <div class="stick-ball" aria-hidden="true"></div>
         <button type="button" data-action="P1_LEFT" aria-label="P1 Sinistra">A</button>
@@ -31,7 +32,7 @@
       <button type="button" data-action="UI_CONFIRM" class="btn-start" aria-label="Conferma">ENTER</button>
     </div>
 
-    <!-- PLAYER 2 (destra): Salto / K L + Joystick -->
+    <!-- PLAYER 2 (destra): Salto / K L + Joystick + Maniglia -->
     <div class="player-pad p2-pad" aria-label="Player 2">
       <div class="action-cluster">
         <button type="button" data-action="P2_UP" class="btn-arcade btn-jump" aria-label="P2 Salto">↑</button>
@@ -43,6 +44,7 @@
         <button type="button" data-action="P2_LEFT" aria-label="P2 Sinistra">←</button>
         <button type="button" data-action="P2_RIGHT" aria-label="P2 Destra">→</button>
       </div>
+      <button type="button" class="pad-handle" aria-label="Sposta plancia Player 2" title="Trascina plancia">⋮⋮</button>
     </div>
   </div>
 
