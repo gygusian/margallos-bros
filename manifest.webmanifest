@@ -1,0 +1,9 @@
+{
+  "name": "Margallo's Bros",
+  "short_name": "Margallo's",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#070a10",
+  "theme_color": "#070a10"
+}

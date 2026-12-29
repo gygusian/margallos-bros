@@ -1,6 +1,7 @@
 :root {
   --stage-w: min(100vw - 16px, (100vh - 16px) * 4 / 3);
   --stage-w: min(100vw - 16px, (100dvh - 16px) * 4 / 3);
+  --marquee-h: clamp(26px, 4.2dvh, 34px);
   /* Unità proporzionale allo schermo: 10px su desktop, scala giù su mobile/tablet */
   --u: clamp(5.5px, min(1.05vw, 1.4dvh), 11px);
 }
@@ -51,6 +52,56 @@ body {
   border: 2px solid rgba(255, 255, 255, 0.22);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.75);
   touch-action: none;
+}
+
+/* Pulsante schermo intero */
+.btn-fs {
+  position: fixed;
+  top: max(6px, env(safe-area-inset-top));
+  right: max(8px, env(safe-area-inset-right));
+  z-index: 30;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1.5px solid rgba(255, 230, 109, 0.55);
+  background: rgba(12, 16, 26, 0.65);
+  color: #ffe66d;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.btn-fs:active,
+body.is-fs .btn-fs {
+  background: rgba(244, 194, 78, 0.9);
+  color: #070a10;
+}
+
+/* Toast non bloccante per istruzioni iOS/iPadOS */
+.fs-toast {
+  position: fixed;
+  left: 50%;
+  top: max(12px, env(safe-area-inset-top));
+  transform: translate(-50%, -12px);
+  z-index: 40;
+  max-width: min(92vw, 460px);
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1.5px solid #f4c24e;
+  background: rgba(12, 16, 26, 0.92);
+  color: #ffe66d;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.fs-toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
 }
 
 /* Plancia arcade proporzionale dentro il 4:3 */
@@ -316,7 +367,7 @@ body {
   bottom: 10px;
   width: calc(var(--stage-w) - 4px);
   transform: translateX(-50%);
-  height: clamp(26px, 4.2dvh, 34px);
+  height: var(--marquee-h);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -339,6 +390,43 @@ body {
   color: #e83a48;
   text-shadow: 0 0 8px rgba(232, 58, 72, 0.85);
   font-size: 10px;
+}
+
+/* Recupero spazio reale in fullscreen / standalone / pseudo-fs */
+body.is-fs #game-shell,
+:fullscreen #game-shell,
+:-webkit-full-screen #game-shell {
+  padding: 0;
+}
+
+body.is-fs,
+:fullscreen,
+:-webkit-full-screen {
+  --stage-w: min(100vw, 100dvh * 4 / 3);
+  --marquee-h: clamp(20px, 3.2dvh, 26px);
+}
+
+body.is-fs #game-canvas,
+:fullscreen #game-canvas,
+:-webkit-full-screen #game-canvas {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  max-width: 100vw;
+  max-height: 100dvh;
+}
+
+body.is-fs #level-marquee,
+:fullscreen #level-marquee,
+:-webkit-full-screen #level-marquee {
+  bottom: 0;
+  width: var(--stage-w);
+}
+
+body.is-fs #touch-controls,
+:fullscreen #touch-controls,
+:-webkit-full-screen #touch-controls {
+  bottom: calc(var(--marquee-h) + max(8px, env(safe-area-inset-bottom)));
 }
 
 #rotate-notice {

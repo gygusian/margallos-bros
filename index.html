@@ -2,13 +2,19 @@
 <html lang="it">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="./manifest.webmanifest" />
   <title>Margallo's Bros</title>
   <link rel="stylesheet" href="./css/style.css" />
 </head>
 <body>
   <div id="game-shell">
     <canvas id="game-canvas" width="480" height="360"></canvas>
+    <button type="button" id="btn-fullscreen" class="btn-fs" aria-label="Schermo intero" title="Schermo intero">⛶</button>
+    <div id="fs-toast" class="fs-toast" role="status" aria-live="polite"></div>
   </div>
 
   <div id="touch-controls" aria-label="Controlli arcade 2 giocatori">
@@ -59,6 +65,7 @@
     Ruota il dispositivo in orizzontale per giocare
   </div>
 
+  <script type="module" src="./src/core/fullscreen.js"></script>
   <script type="module" src="./src/core/GameLoop.js"></script>
 </body>
 </html>
