@@ -33,7 +33,8 @@ function ensureState(player) {
       shoryukenTimer: 0,
       heldBasketball: null,
       heldCarcasses: [],
-      walkPhase: 0
+      walkPhase: 0,
+      crouched: false
     };
   }
   if (!Array.isArray(player.custom.heldCarcasses)) {
@@ -41,6 +42,9 @@ function ensureState(player) {
   }
   if (player.custom.karateKickTimer === undefined) {
     player.custom.karateKickTimer = 0;
+  }
+  if (player.custom.crouched === undefined) {
+    player.custom.crouched = false;
   }
   return player.custom;
 }
@@ -412,33 +416,28 @@ function drawBlueRyu(ctx, h, st, time, isAir, isMoving) {
     ctx.fillRect(-5, -6, 11, h + 6);
   }
 
-  // Donkey Kick di Ryu (Joudan Sokutogeri): busto inclinato indietro, gamba d'appoggio piantata, gamba tesa dritta in avanti con scia d'impatto
+  // Donkey Kick di Ryu (Joudan Sokutogeri)
   if (isDonkeyKick) {
     const ribbonWave = Math.sin(time * 28) * 1.4;
 
-    // Gamba d'appoggio piantata
     ctx.fillStyle = "#1d4ed8";
     ctx.fillRect(-5.5, h - 6, 3.2, 6);
     ctx.fillStyle = "#f0c29e";
     ctx.fillRect(-6, h - 1.6, 3.6, 1.6);
 
-    // Gamba d'attacco tesa in avanti (leggero angolo verso l'alto)
     ctx.save();
     ctx.translate(-1.5, h - 7.5);
     ctx.rotate(-0.18);
     ctx.fillStyle = "#1d4ed8";
     ctx.fillRect(0, -1.8, 12.5, 3.4);
-    // Piede/tallone verticale d'impatto
     ctx.fillStyle = "#f0c29e";
     ctx.fillRect(12, -2.6, 3.4, 4.4);
-    // Onda d'urto ciano/bianca sulla pianta del piede
     ctx.fillStyle = "rgba(110, 214, 224, 0.78)";
     ctx.fillRect(15.5, -4.5, 2.2, 8.2);
     ctx.fillStyle = "#eef6ff";
     ctx.fillRect(17.2, -3.2, 1.6, 5.6);
     ctx.restore();
 
-    // Busto e testa inclinati indietro per bilanciare il calcio
     ctx.save();
     ctx.translate(-4.2, 3.2);
     ctx.rotate(-0.56);
@@ -465,7 +464,6 @@ function drawBlueRyu(ctx, h, st, time, isAir, isMoving) {
     ctx.fillRect(-8.5, 0 + ribbonWave, 5, 1.2);
     ctx.fillRect(-9, 1.6 - ribbonWave * 0.7, 5, 1.2);
 
-    // Guanti in guardia raccolta al petto
     ctx.fillStyle = "#e83a48";
     ctx.fillRect(-5.0, 6.2, 2.6, 2.6);
     ctx.fillRect(2.0, 6.8, 2.6, 2.6);
@@ -537,6 +535,16 @@ function drawBlueRyu(ctx, h, st, time, isAir, isMoving) {
   ctx.restore();
 }
 
+// Sneaker bianca con swoosh rosso (1-2 px)
+function drawSneaker(ctx, sx, sy, sw = 5.2, sh = 2.6) {
+  ctx.fillStyle = "#f8fafc";
+  ctx.fillRect(sx, sy, sw, sh);
+  // Swoosh rosso sul fianco
+  ctx.fillStyle = "#e83a48";
+  ctx.fillRect(sx + 1.0, sy + 1.0, 2.0, 0.9);
+  ctx.fillRect(sx + 2.6, sy + 0.6, 0.9, 0.9);
+}
+
 function drawMiniBasketball(ctx, bx, by, r, squashX = 1, squashY = 1) {
   ctx.save();
   ctx.translate(bx, by);
@@ -565,6 +573,7 @@ export const gygucyferAbility = {
   init(player) {
     const st = ensureState(player);
     st.heldCarcasses = [];
+    st.crouched = false;
   },
 
   onZombieCrushed(player, zombie, game) {
@@ -581,6 +590,12 @@ export const gygucyferAbility = {
     const wallSide = detectWallSide(player, game);
     const isBonus = (player.bonusTimer || 0) > 0;
     const isStar = !isBonus && (player.starTimer || 0) > 0;
+
+    // Se è abbassato (solo cappellino e sneakers), premere Su lo rialza
+    if (st.crouched && !isBonus && !isStar) {
+      st.crouched = false;
+      return true;
+    }
 
     if (isStar) {
       st.shoryukenTimer = 0.48;
@@ -650,6 +665,15 @@ export const gygucyferAbility = {
 
     const isBonus = (player.bonusTimer || 0) > 0;
     const isStar = !isBonus && (player.starTimer || 0) > 0;
+
+    // Toggle persistente: S (down) accovaccia in solo cappellino e sneakers, resta giù finché non premi Su (up)
+    if (isBonus || isStar || !player.grounded) {
+      st.crouched = false;
+    } else if (input?.down) {
+      st.crouched = true;
+    } else if (input?.up) {
+      st.crouched = false;
+    }
 
     if ((isStar || isBonus) && st.heldBasketball) {
       dropHeldBasketball(player, st);
@@ -827,7 +851,6 @@ export const gygucyferAbility = {
     const isBonus = (player.bonusTimer || 0) > 0;
     const isRyu = !isBonus && (player.starTimer || 0) > 0;
 
-    // Modalità DJ: F lancia il vinile a SINISTRA
     if (isBonus) {
       st.throwCooldown = 0.2;
       spawnVinyl33(player, game, -1);
@@ -870,7 +893,6 @@ export const gygucyferAbility = {
         player.y - 4 < other.y + other.h &&
         player.y + player.h + 2 > other.y
       ) {
-        // Pugno Ryu: scaglia lontano in orizzontale SENZA fare danno
         other.vx = dir * (isRyu ? 370 : 245);
         other.vy = isRyu ? -55 : -90;
         other.launchedBySlot = player.slot;
@@ -909,13 +931,11 @@ export const gygucyferAbility = {
     const st = ensureState(player);
     ensureGameBuckets(game);
 
-    // Modalità DJ: G lancia il vinile a DESTRA
     if ((player.bonusTimer || 0) > 0) {
       spawnVinyl33(player, game, 1);
       return;
     }
 
-    // Modalità Star (Ryu): Donkey Kick
     if ((player.starTimer || 0) > 0) {
       if (st.throwCooldown > 0) return;
       st.throwCooldown = 0.24;
@@ -932,7 +952,6 @@ export const gygucyferAbility = {
         game.spawnBurst(reachX + reach / 2, player.y + 4, "#6ed6e0", 8);
       }
 
-      // Scaglia l'avversario in diagonale alto SENZA fargli male
       for (const other of game.players || []) {
         if (other === player || !other.alive) continue;
         if (
@@ -953,7 +972,6 @@ export const gygucyferAbility = {
         }
       }
 
-      // Scaglia gli slug in diagonale alto a spiaccicarsi contro le pareti
       for (const z of game.zombies || []) {
         if (z.emergingTimer > 0 || z.isCarcass || z.hyperspaceLaunch) continue;
         if (
@@ -1004,6 +1022,7 @@ export const gygucyferAbility = {
     const st = ensureState(player);
     dropHeldBasketball(player, st);
     player.bonusTimer = 0;
+    st.crouched = false;
     st.starGrowProgress = 0;
     player.starTimer = 10.0;
     player.invuln = 10.0;
@@ -1017,6 +1036,7 @@ export const gygucyferAbility = {
     const st = ensureState(player);
     dropHeldBasketball(player, st);
     player.starTimer = 0;
+    st.crouched = false;
     st.starGrowProgress = 0;
     st.shoryukenTimer = 0;
     st.karateKickTimer = 0;
@@ -1034,6 +1054,7 @@ export const gygucyferAbility = {
     const isStar = !isBonus && (player.starTimer || 0) > 0;
     const isAir = !player.grounded;
     const isMoving = Math.abs(player.vx) > 8;
+    const isCrouched = !isBonus && !isStar && !isAir && Boolean(st.crouched);
 
     for (const c of st.heldCarcasses) {
       drawZombie(ctx, c, time, 236, [], null, 1 / 60, 640, true);
@@ -1070,6 +1091,23 @@ export const gygucyferAbility = {
 
     if (isStar) {
       drawBlueRyu(ctx, h, st, time, isAir, isMoving);
+    } else if (isCrouched) {
+      // Modalità accovacciata (S): SOLO cappellino e sneakers, può camminare
+      const step = isMoving ? Math.sin(st.walkPhase) * 2.2 : 0;
+      const capBob = isMoving ? Math.abs(Math.sin(st.walkPhase)) * -1.0 : Math.sin(time * 4) * 0.4;
+
+      // Sneakers bianche con swoosh rosso
+      drawSneaker(ctx, x + 0.8 + step, h - 2.5, 5.2, 2.5);
+      drawSneaker(ctx, x + w - 5.8 - step, h - 2.5, 5.2, 2.5);
+
+      // Cappellino blu appoggiato direttamente sopra le sneakers
+      ctx.save();
+      ctx.translate(0, Math.round(capBob));
+      ctx.fillStyle = "#1e40af";
+      ctx.fillRect(x + 1, h - 7.8, w - 2, 4.0);
+      ctx.fillStyle = "#3b82f6";
+      ctx.fillRect(x + 2, h - 4.8, w + 1, 2.0);
+      ctx.restore();
     } else {
       const idleWave = Math.sin(time * 3.8);
       const djBeat = Math.sin(time * 12.5);
@@ -1084,18 +1122,57 @@ export const gygucyferAbility = {
       const breathW = !isMoving && !isAir && !isBonus && idleWave > 0 ? 1 : 0;
 
       const step = isMoving ? Math.sin(st.walkPhase) * 2.2 : 0;
-      ctx.fillStyle = "#1d4ed8";
       if (isAir) {
-        ctx.fillRect(x + 1, h - 4, 4, 4);
-        ctx.fillRect(x + w - 4, h - 6, 5, 4);
+        if ((player.vy || 0) < 0) {
+          // SALTO (salita, stile Mario):
+          ctx.fillStyle = "#1e3a8a";
+          ctx.fillRect(x - 1, h - 5, 4, 3);
+          ctx.save();
+          ctx.translate(x - 2.2, h - 3.2);
+          ctx.rotate(0.45);
+          drawSneaker(ctx, -2.5, -1.0, 5.0, 2.5);
+          ctx.restore();
+
+          ctx.fillStyle = "#1d4ed8";
+          ctx.fillRect(x + w - 5, h - 5.5, 6, 3.5);
+          ctx.save();
+          ctx.translate(x + w + 1.5, h - 4.8);
+          ctx.rotate(-1.35);
+          drawSneaker(ctx, -2.4, -1.2, 5.2, 2.6);
+          ctx.restore();
+        } else {
+          // ATTERRAGGIO (discesa stile "jj"): bacino e gambe spinti in avanti e inclinati
+          ctx.save();
+          ctx.translate(2.4, h - 5.2);
+          ctx.rotate(-0.28);
+
+          ctx.fillStyle = "#1e3a8a";
+          ctx.fillRect(-3.8, 0, 3.4, 4.2);
+          drawSneaker(ctx, -3.9, 3.2, 5.2, 2.6);
+
+          ctx.fillStyle = "#1d4ed8";
+          ctx.fillRect(1.0, -0.2, 3.4, 4.4);
+          drawSneaker(ctx, 0.9, 3.2, 5.4, 2.6);
+
+          ctx.restore();
+        }
       } else if (isBonus && !isMoving) {
         const tapL = djBeat > 0 ? -1.4 : 0;
         const tapR = djBeat < 0 ? -1.4 : 0;
-        ctx.fillRect(x + 1 + djSway * 0.8, h - 4 + tapL, 5, 4);
-        ctx.fillRect(x + w - 6 + djSway * 0.8, h - 4 + tapR, 5, 4);
+        ctx.fillStyle = "#1d4ed8";
+        ctx.fillRect(x + 1 + djSway * 0.8, h - 4 + tapL, 4.2, 2.6);
+        ctx.fillRect(x + w - 5.8 + djSway * 0.8, h - 4 + tapR, 4.2, 2.6);
+        drawSneaker(ctx, x + 0.8 + djSway * 0.8, h - 2.3 + tapL, 5.2, 2.4);
+        drawSneaker(ctx, x + w - 6.0 + djSway * 0.8, h - 2.3 + tapR, 5.2, 2.4);
       } else {
-        ctx.fillRect(x + 1 + step, h - 4, 5, 4);
-        ctx.fillRect(x + w - 6 - step, h - 4, 5, 4);
+        // Camminata e idle con sneakers bianche + swoosh rosso
+        ctx.fillStyle = "#1e3a8a";
+        ctx.fillRect(x + 1.2 + step, h - 4.2, 3.8, 2.6);
+        drawSneaker(ctx, x + 0.8 + step, h - 2.4, 5.2, 2.5);
+
+        ctx.fillStyle = "#1d4ed8";
+        ctx.fillRect(x + w - 5.4 - step, h - 4.2, 3.8, 2.6);
+        drawSneaker(ctx, x + w - 5.8 - step, h - 2.4, 5.2, 2.5);
       }
 
       const isDribbling = Boolean(st.heldBasketball && !isBonus && !isMoving && !isAir);
@@ -1123,11 +1200,32 @@ export const gygucyferAbility = {
 
       ctx.fillStyle = "#f0c29e";
       ctx.fillRect(x + 2, 4, w - 4, 5);
-      ctx.fillStyle = "#0c0e16";
+
       if (!isBonus) {
-        ctx.fillRect(x + w - 5, 5, 2, 2);
+        // Occhiali da nerd con lenti trasparenti tipo 🤓 (si vede la pelle sotto)
+        ctx.strokeStyle = "#0c0e16";
+        ctx.lineWidth = 0.85;
+        ctx.strokeRect(x + w - 8.2, 4.4, 3.2, 2.8);
+        ctx.strokeRect(x + w - 4.4, 4.4, 3.2, 2.8);
+        ctx.fillStyle = "#0c0e16";
+        ctx.fillRect(x + w - 5.1, 5.2, 0.8, 0.8);
+        ctx.fillStyle = "rgba(255, 255, 255, 0.28)";
+        ctx.fillRect(x + w - 7.8, 4.8, 2.4, 2.0);
+        ctx.fillRect(x + w - 4.0, 4.8, 2.4, 2.0);
+        ctx.fillStyle = "#0c0e16";
+        ctx.fillRect(x + w - 6.7, 5.5, 1.0, 1.0);
+        ctx.fillRect(x + w - 2.9, 5.5, 1.0, 1.0);
+
+        // Sorriso con due dentini da nerd tipo 🤓
+        ctx.fillStyle = "#0c0e16";
+        ctx.fillRect(x + w - 6.2, 7.8, 4.6, 1.1);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(x + w - 5.1, 7.9, 1.1, 1.3);
+        ctx.fillRect(x + w - 3.6, 7.9, 1.1, 1.3);
+      } else {
+        ctx.fillStyle = "#0c0e16";
+        ctx.fillRect(x + w - 3, 7, 3, 1.5);
       }
-      ctx.fillRect(x + w - 3, 7, 3, 1.5);
 
       ctx.fillStyle = "#1e40af";
       ctx.fillRect(x + 1, 0, w - 2, 4);
@@ -1179,6 +1277,6 @@ export const gygucyferAbility = {
     ctx.fillStyle = isBonus ? "#6ed6e0" : player.slot === 1 ? "#f4c24e" : "#6ed6e0";
     ctx.font = "bold 7px monospace";
     ctx.textAlign = "center";
-    ctx.fillText(`P${player.slot}`, baseX + player.w / 2, drawY - 3);
+    ctx.fillText(`P${player.slot}`, baseX + player.w / 2, isCrouched ? drawY + 6 : drawY - 3);
   }
 };

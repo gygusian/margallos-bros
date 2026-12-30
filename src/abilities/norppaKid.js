@@ -21,6 +21,8 @@ function ensureState(player) {
       spinAngle: 0,
       headbuttTimer: 0,
       kickAnimTimer: 0,
+      wallBiteDir: 0,
+      fastFallActive: false,
       sealWallDir: 0,
       sealWallClimb: 0,
       sealDetachTimer: 0,
@@ -29,6 +31,8 @@ function ensureState(player) {
       walkPhase: 0
     };
   }
+  if (player.custom.wallBiteDir === undefined) player.custom.wallBiteDir = 0;
+  if (player.custom.fastFallActive === undefined) player.custom.fastFallActive = false;
   return player.custom;
 }
 
@@ -332,6 +336,23 @@ export const norppaKidAbility = {
       return true;
     }
 
+    // Se è attaccato alla parete coi denti, il salto lo stacca spingendolo via
+    if (st.wallBiteDir !== 0) {
+      const pushDir = -st.wallBiteDir;
+      player.vx = pushDir * 165;
+      player.vy = -215;
+      player.facing = pushDir;
+      st.wallBiteDir = 0;
+      st.flipped = false;
+      st.spinAngle = 0;
+      player.grounded = false;
+      playMicroSfx(game, "jump");
+      if (game?.spawnBurst) {
+        game.spawnBurst(player.x + player.w / 2, player.y + player.h / 2, "#eef6ff", 5);
+      }
+      return true;
+    }
+
     const fromGround = Boolean(player.grounded);
     const starBoost = player.starTimer > 0 ? 1.12 : 1.0;
 
@@ -362,6 +383,8 @@ export const norppaKidAbility = {
 
   getGravityScale(player) {
     const st = ensureState(player);
+    if (st.wallBiteDir !== 0) return 0;
+    if (st.fastFallActive && !player.grounded) return 2.2;
     if (!player.grounded && st.flipped) {
       return player.starTimer > 0 ? 0.56 : 0.76;
     }
@@ -379,6 +402,8 @@ export const norppaKidAbility = {
     }
 
     if (player.bonusTimer > 0) {
+      st.wallBiteDir = 0;
+      st.fastFallActive = false;
       updateSealBonusMode(player, dt, input, game);
       return true;
     }
@@ -388,6 +413,33 @@ export const norppaKidAbility = {
     st.sealDetachTimer = 0;
     st.sealIgnoreWallDir = 0;
     st.spinAngle = st.flipped ? Math.PI : 0;
+
+    // Presa coi denti sulla parete: tieni premuto verso la parete per restare attaccato
+    const touchingWall = !player.grounded ? findTouchingWall(player, game) : null;
+    const holdingTowardWall =
+      touchingWall &&
+      ((touchingWall.dir === 1 && input?.right) || (touchingWall.dir === -1 && input?.left));
+
+    if (holdingTowardWall) {
+      st.wallBiteDir = touchingWall.dir;
+      st.fastFallActive = false;
+      player.facing = touchingWall.dir;
+      player.vy = 0;
+      player.vx = 0;
+    } else {
+      st.wallBiteDir = 0;
+    }
+
+    // Discesa rapida con S (input.down) per smashare i nemici con la capoccia
+    if (!player.grounded && st.wallBiteDir === 0 && input?.down) {
+      st.fastFallActive = true;
+      player.vy = Math.max(player.vy, 360);
+      if (Math.random() < 0.65 && game?.spawnBurst) {
+        game.spawnBurst(player.x + player.w / 2, player.y + 2, "#6ed6e0", 2);
+      }
+    } else {
+      st.fastFallActive = false;
+    }
 
     for (const other of game.players || []) {
       if (other === player || !other.alive) continue;
@@ -549,6 +601,8 @@ export const norppaKidAbility = {
     const st = ensureState(player);
     player.bonusTimer = 11.5;
     player.invuln = Math.max(player.invuln, 11.5);
+    st.wallBiteDir = 0;
+    st.fastFallActive = false;
     st.sealWallDir = 0;
     st.sealWallClimb = 0;
     st.sealDetachTimer = 0;
@@ -570,11 +624,16 @@ export const norppaKidAbility = {
     const cx = Math.round(player.x + player.w / 2);
     const cy = Math.round(player.y + player.h / 2);
     const isStarRage = player.starTimer > 0;
-    const isMoving = Math.abs(player.vx) > 8 || isStarRage;
+    const isBiting = st.wallBiteDir !== 0;
+    const isMoving = !isBiting && (Math.abs(player.vx) > 8 || isStarRage);
 
     const idleWave = Math.sin(time * 3.8);
-    const headBob = isMoving ? Math.abs(Math.sin(st.walkPhase)) * -1.4 : idleWave * 1.8;
-    const breathW = isMoving ? 0 : idleWave > 0 ? 2 : 0;
+    const headBob = isBiting
+      ? 0
+      : isMoving
+        ? Math.abs(Math.sin(st.walkPhase)) * -1.4
+        : idleWave * 1.8;
+    const breathW = isMoving || isBiting ? 0 : idleWave > 0 ? 2 : 0;
 
     const swingFreq = isStarRage ? st.walkPhase * 1.7 + time * 14 : st.walkPhase;
     const swing = isMoving ? Math.sin(swingFreq) : 0;
@@ -592,7 +651,19 @@ export const norppaKidAbility = {
       ctx.fillRect(-5, 9, Math.round(10 * ratio), 2);
     }
 
-    if (st.spinAngle) {
+    // Scia molto più accentuata quando scende veloce con S
+    if (st.fastFallActive && !player.grounded) {
+      ctx.fillStyle = "rgba(110, 214, 224, 0.35)";
+      ctx.fillRect(-7, -28, 14, 24);
+      ctx.fillStyle = "rgba(110, 214, 224, 0.65)";
+      ctx.fillRect(-5, -22, 10, 18);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+      ctx.fillRect(-6, -18, 2, 12);
+      ctx.fillRect(4, -20, 2, 14);
+      ctx.fillRect(-1, -24, 2, 14);
+    }
+
+    if (!isBiting && st.spinAngle) {
       ctx.rotate(st.spinAngle);
     }
 
@@ -600,7 +671,11 @@ export const norppaKidAbility = {
     ctx.fillRect(-3 - Math.floor(breathW / 2), 2, 6 + breathW, 3);
 
     ctx.fillStyle = isStarRage ? "#e83a48" : player.colors.primary;
-    if (st.kickAnimTimer > 0) {
+    if (isBiting) {
+      // Piedini rannicchiati appoggiati contro la parete
+      ctx.fillRect(st.wallBiteDir > 0 ? 2 : -4, 4, 2, 2);
+      ctx.fillRect(st.wallBiteDir > 0 ? 0 : -2, 5, 2, 2);
+    } else if (st.kickAnimTimer > 0) {
       ctx.fillRect(-2, 5, 2, 2);
       ctx.fillRect(player.facing > 0 ? 2 : -5, 3, 4, 2);
     } else {
@@ -610,10 +685,13 @@ export const norppaKidAbility = {
 
     ctx.save();
     ctx.translate(0, Math.round(headBob));
-    if (isStarRage) {
+    if (isBiting) {
+      ctx.translate(st.wallBiteDir * 1.5, -0.5);
+      ctx.rotate(st.wallBiteDir * 0.2);
+    } else if (isStarRage) {
       ctx.rotate(Math.sin(time * 22) * 0.32);
     }
-    if (st.headbuttTimer > 0) {
+    if (!isBiting && st.headbuttTimer > 0) {
       ctx.translate(player.facing * 2.5, 0.5);
       ctx.rotate(player.facing * 0.42);
     }
@@ -623,9 +701,34 @@ export const norppaKidAbility = {
     ctx.fillStyle = isStarRage ? "#e83a48" : player.colors.primary;
     ctx.fillRect(-headW / 2, -7 - (isStarRage ? 2 : 0), headW, headH);
 
+    // Bocca gigante coi denti stile Bonk (doppio dei denti) quando è attaccato alla parete
+    if (isBiting) {
+      const mouthW = 7.5;
+      const mouthH = 5.6;
+      const mouthX = st.wallBiteDir > 0 ? headW / 2 - 5.5 : -headW / 2 - 2.0;
+      const mouthY = -2.2 - (isStarRage ? 1 : 0);
+
+      // Interno bocca
+      ctx.fillStyle = "#0c0e16";
+      ctx.fillRect(mouthX, mouthY, mouthW, mouthH);
+
+      // 4 denti superiori
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(mouthX + 0.5, mouthY, 1.1, 1.5);
+      ctx.fillRect(mouthX + 2.3, mouthY, 1.1, 1.6);
+      ctx.fillRect(mouthX + 4.1, mouthY, 1.1, 1.6);
+      ctx.fillRect(mouthX + 5.9, mouthY, 1.1, 1.4);
+
+      // 4 denti inferiori leggermente sfalsati
+      ctx.fillRect(mouthX + 1.0, mouthY + mouthH - 1.5, 1.1, 1.5);
+      ctx.fillRect(mouthX + 2.8, mouthY + mouthH - 1.6, 1.1, 1.6);
+      ctx.fillRect(mouthX + 4.6, mouthY + mouthH - 1.6, 1.1, 1.6);
+      ctx.fillRect(mouthX + 6.2, mouthY + mouthH - 1.4, 1.0, 1.4);
+    }
+
     ctx.fillStyle = "#0c0e16";
     const eyeShift = player.facing === 1 ? 1.5 : -1.5;
-    const eyeY = isStarRage ? -4.5 : -3;
+    const eyeY = isStarRage ? -4.5 : isBiting ? -4.5 : -3;
     ctx.fillRect(-2 + eyeShift, eyeY, 1.5, 2);
     ctx.fillRect(1 + eyeShift, eyeY, 1.5, 2);
     ctx.restore();
