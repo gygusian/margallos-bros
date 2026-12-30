@@ -5,6 +5,8 @@ import { characterRegistry } from "../characters/index.js";
 import { levelRegistry } from "../levels/index.js";
 import { vehicleRegistry } from "../vehicles/index.js";
 import { skinRegistry } from "../skins/index.js";
+import { PeerSync } from "../net/PeerSync.js";
+import { exportSnapshot, applySnapshot } from "./StateSerializer.js";
 
 import { CHARACTERS } from "../config/characters.js";
 import {
@@ -203,7 +205,113 @@ let starPickups = [];
 let players = [];
 let particles = [];
 
+// Stato multiplayer remoto (PeerJS / State Sync)
+let netStatusText = "";
+let netSendAccum = 0;
+
+const peerSync = new PeerSync({
+  onStatus: (msg) => {
+    netStatusText = msg;
+    if (marqueeTextEl) marqueeTextEl.textContent = msg.toUpperCase();
+  },
+  onSnapshot: (snap) => {
+    const proxy = {
+      state, modePlayers, worldTime, stageCleared, survivorTriggered,
+      currentWaveIndex, waveKills, bannerTimer, bannerTitle, bannerSubtitle, bannerAccent,
+      players, zombies, basketballs, vinylDiscs, vomitBlobs, projectiles, foodPickups, starPickups
+    };
+    applySnapshot(snap, proxy);
+    state = proxy.state;
+    modePlayers = proxy.modePlayers;
+    worldTime = proxy.worldTime;
+    stageCleared = proxy.stageCleared;
+    survivorTriggered = proxy.survivorTriggered;
+    currentWaveIndex = proxy.currentWaveIndex;
+    waveKills = proxy.waveKills;
+    bannerTimer = proxy.bannerTimer;
+    bannerTitle = proxy.bannerTitle;
+    bannerSubtitle = proxy.bannerSubtitle;
+    bannerAccent = proxy.bannerAccent;
+    players = proxy.players;
+    zombies = proxy.zombies;
+    basketballs = proxy.basketballs;
+    vinylDiscs = proxy.vinylDiscs;
+    vomitBlobs = proxy.vomitBlobs;
+    projectiles = proxy.projectiles;
+    foodPickups = proxy.foodPickups;
+    starPickups = proxy.starPickups;
+  }
+});
+
+function parseRoomCode(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  try {
+    const url = new URL(s);
+    const q = url.searchParams.get("room");
+    if (q) return q.trim().toUpperCase();
+  } catch (_) {}
+  return s.toUpperCase();
+}
+
+function startHostLobby() {
+  const roomId = peerSync.hostRoom();
+  if (!roomId) return;
+  modePlayers = 2;
+  const inviteUrl = `${location.origin}${location.pathname}?room=${roomId}`;
+  navigator.clipboard?.writeText?.(inviteUrl).catch(() => {});
+  netStatusText = `HOST ${roomId} (LINK COPIATO • ESC ANNULLA)`;
+  updateMarqueeText();
+}
+
+function openJoinLobby() {
+  const raw = window.prompt("Incolla il codice stanza (es. MB-7K3P) o il link d'invito:");
+  const roomId = parseRoomCode(raw);
+  if (!roomId) return;
+  modePlayers = 2;
+  peerSync.joinRoom(roomId);
+  updateMarqueeText();
+}
+
+function cancelNetLobby() {
+  if (peerSync.role === "local") return false;
+  peerSync.disconnect();
+  netStatusText = "";
+  state = "title";
+  selectTurn = 1;
+  updateMarqueeText();
+  return true;
+}
+
+const urlRoom = new URLSearchParams(location.search).get("room");
+if (urlRoom) {
+  peerSync.joinRoom(urlRoom);
+}
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    if (cancelNetLobby()) return;
+    if (state === "confirmWakeUp") {
+      state = "playing";
+      return;
+    }
+    if (state === "select") {
+      state = "title";
+      selectTurn = 1;
+      updateMarqueeText();
+    }
+    return;
+  }
+
+  if (state === "title" && e.key.toLowerCase() === "h" && peerSync.role === "local") {
+    startHostLobby();
+  }
+});
+
 const wakeUpBtnRect = { x: W / 2 - 34, y: 8, w: 68, h: 16 };
+const hostBtnRect = { x: W / 2 - 118, y: 174, w: 108, h: 22 };
+const joinBtnRect = { x: W / 2 + 10,  y: 174, w: 108, h: 22 };
 const confirmYesRect = { x: W / 2 - 54, y: 146, w: 46, h: 20 };
 const confirmNoRect = { x: W / 2 + 8, y: 146, w: 46, h: 20 };
 
@@ -313,7 +421,9 @@ function setBanner(title, subtitle = "", duration = 3.0, accent = "#f4c24e") {
 function updateMarqueeText() {
   if (!marqueeTextEl) return;
   if (state !== "playing") {
-    marqueeTextEl.textContent = "STAGE 1 — X-MAS ZOMBIE NIGHTMARE 2026";
+    marqueeTextEl.textContent = netStatusText
+      ? netStatusText.toUpperCase()
+      : "STAGE 1 — X-MAS ZOMBIE NIGHTMARE 2026";
     return;
   }
   if (modePlayers === 1) {
@@ -439,7 +549,6 @@ function killOrCarcassZombie(index, killerPlayer, points = 60, partsCount = 2) {
 
   if (wasAlive) {
     zombies[index] = makeZombieCarcass(z, 7.5);
-    registerWaveKill();
   } else {
     zombies.splice(index, 1);
   }
@@ -470,7 +579,6 @@ const gameCtx = {
   commentary,
   sfx,
   registries: bootCtx.registries,
-  registerWaveKill,
   get scrollSpeed() { return scrollSpeed; },
   get platforms() { return platforms; },
   get arena() { return arena; },
@@ -655,9 +763,7 @@ const gameCtx = {
         player.y < z.y + z.h &&
         player.y + player.h > z.y
       ) {
-        const wasAlive = !z.isCarcass;
         zombies.splice(i, 1);
-        if (wasAlive) registerWaveKill();
         const carcass = z.isCarcass ? z : makeZombieCarcass(z, 9.0);
         player.grabbedEntity = {
           ...carcass,
@@ -700,6 +806,27 @@ function insideRect(pt, r) {
 canvas.addEventListener("pointerdown", (e) => {
   sfx.unlock();
   const pt = getCanvasCoords(e.clientX, e.clientY);
+
+  if (state === "title") {
+    if (insideRect(pt, hostBtnRect)) {
+      if (peerSync.role === "host") {
+        cancelNetLobby();
+      } else {
+        startHostLobby();
+      }
+      return;
+    }
+    if (insideRect(pt, joinBtnRect)) {
+      if (peerSync.role === "guest") {
+        cancelNetLobby();
+      } else {
+        openJoinLobby();
+      }
+      return;
+    }
+  }
+
+  if (peerSync.role === "guest") return;
 
   if (state === "playing" && insideRect(pt, wakeUpBtnRect)) {
     state = "confirmWakeUp";
@@ -821,19 +948,27 @@ function handleActions() {
     }
 
     if (modePlayers === 2 && p2?.alive) {
-      if (input.justPressed("P2_UP")) {
-        sfx.unlock();
-        p2.triggerJump(gameCtx);
+      if (peerSync.role === "host" && peerSync.connected) {
+        const r = peerSync.consumeRemoteTriggers();
+        if (r.up && p2.grounded) p2.triggerJump(gameCtx);
+        if (r.atk1JustPressed) p2.triggerAttack1(gameCtx);
+        if (r.atk2Down && !p2.chargingAtk2) p2.startAttack2();
+        if (r.atk2JustReleased) p2.releaseAttack2(gameCtx);
+      } else {
+        if (input.justPressed("P2_UP")) {
+          sfx.unlock();
+          p2.triggerJump(gameCtx);
+        }
+        if (input.justPressed("P2_ATK1")) {
+          sfx.unlock();
+          p2.triggerAttack1(gameCtx);
+        }
+        if (input.justPressed("P2_ATK2")) {
+          sfx.unlock();
+          p2.startAttack2();
+        }
+        if (input.justReleased("P2_ATK2")) p2.releaseAttack2(gameCtx);
       }
-      if (input.justPressed("P2_ATK1")) {
-        sfx.unlock();
-        p2.triggerAttack1(gameCtx);
-      }
-      if (input.justPressed("P2_ATK2")) {
-        sfx.unlock();
-        p2.startAttack2();
-      }
-      if (input.justReleased("P2_ATK2")) p2.releaseAttack2(gameCtx);
     }
     return;
   }
@@ -931,6 +1066,14 @@ function getPlayerInput(slot) {
       right: input.isDown("P1_RIGHT") || (modePlayers === 1 && input.isDown("P2_RIGHT")),
       up: input.isDown("P1_UP") || (modePlayers === 1 && input.isDown("P2_UP")),
       down: input.isDown("P1_DOWN") || (modePlayers === 1 && input.isDown("P2_DOWN"))
+    };
+  }
+  if (peerSync.role === "host" && peerSync.connected) {
+    return {
+      left: !!peerSync.remoteInput.left,
+      right: !!peerSync.remoteInput.right,
+      up: !!peerSync.remoteInput.up,
+      down: !!peerSync.remoteInput.down
     };
   }
   return {
@@ -1058,7 +1201,6 @@ function updateThrownEntities(dt) {
           sfx.hit();
           gameCtx.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, z.coreColor, 8);
           zombies.splice(j, 1);
-          if (wasAlive) registerWaveKill();
         }
       }
 
@@ -1191,7 +1333,6 @@ function updatePlaying(dt) {
   if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - dt);
   updateWeather(dt);
 
-  // Pausa "WAVE CLEARED!" prima di passare alla wave successiva
   if (modePlayers === 1 && waveClearPauseTimer > 0) {
     waveClearPauseTimer = Math.max(0, waveClearPauseTimer - dt);
     if (waveClearPauseTimer === 0) {
@@ -1335,6 +1476,8 @@ function updatePlaying(dt) {
     if (eaten || f.life <= 0) foodPickups.splice(i, 1);
   }
 
+  const prevZombieCount = zombies.length;
+
   for (let i = zombies.length - 1; i >= 0; i--) {
     const z = zombies[i];
     updateDetachedParts(z, dt, GRAVITY);
@@ -1344,7 +1487,6 @@ function updatePlaying(dt) {
       z.y += z.vy * dt;
       if (z.y + z.h < -36) {
         zombies.splice(i, 1);
-        registerWaveKill();
       }
       continue;
     }
@@ -1446,7 +1588,6 @@ function updatePlaying(dt) {
           sfx.hit();
           gameCtx.spawnBurst(z.x + z.w / 2, z.y + z.h / 2, "#e83a48", 12);
           zombies.splice(i, 1);
-          registerWaveKill();
           continue;
         }
       }
@@ -1578,6 +1719,13 @@ function updatePlaying(dt) {
           }
         }
       }
+    }
+  }
+
+  if (zombies.length < prevZombieCount) {
+    const vanished = prevZombieCount - zombies.length;
+    for (let k = 0; k < vanished; k++) {
+      registerWaveKill();
     }
   }
 
@@ -1772,14 +1920,42 @@ function drawTitle() {
 
   ctx.fillStyle = modePlayers === 1 ? "#f4c24e" : "#eef6ff";
   ctx.font = "11px monospace";
-  ctx.fillText(modePlayers === 1 ? "▶ [1] 1P WAVES" : "  [1] 1P WAVES", W / 2 - 75, 152);
+  ctx.fillText(modePlayers === 1 ? "▶ [1] 1P WAVES" : "  [1] 1P WAVES", W / 2 - 75, 146);
 
   ctx.fillStyle = modePlayers === 2 ? "#6ed6e0" : "#eef6ff";
-  ctx.fillText(modePlayers === 2 ? "▶ [2] 2P INFINITE" : "  [2] 2P INFINITE", W / 2 + 75, 152);
+  ctx.fillText(modePlayers === 2 ? "▶ [2] 2P INFINITE" : "  [2] 2P INFINITE", W / 2 + 75, 146);
+
+  // Bottone HOST 2P
+  const hostActive = peerSync.role === "host";
+  ctx.fillStyle = hostActive ? "#2c764a" : "#161f30";
+  ctx.fillRect(hostBtnRect.x, hostBtnRect.y, hostBtnRect.w, hostBtnRect.h);
+  ctx.strokeStyle = "#f4c24e";
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(hostBtnRect.x, hostBtnRect.y, hostBtnRect.w, hostBtnRect.h);
+  ctx.fillStyle = "#eef6ff";
+  ctx.font = "bold 9px monospace";
+  ctx.fillText(hostActive ? "HOSTING (ESC)" : "HOST 2P", hostBtnRect.x + hostBtnRect.w / 2, hostBtnRect.y + 14);
+
+  // Bottone JOIN 2P
+  const joinActive = peerSync.role === "guest";
+  ctx.fillStyle = joinActive ? "#1d4ed8" : "#161f30";
+  ctx.fillRect(joinBtnRect.x, joinBtnRect.y, joinBtnRect.w, joinBtnRect.h);
+  ctx.strokeStyle = "#6ed6e0";
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(joinBtnRect.x, joinBtnRect.y, joinBtnRect.w, joinBtnRect.h);
+  ctx.fillStyle = "#eef6ff";
+  ctx.font = "bold 9px monospace";
+  ctx.fillText(joinActive ? "GUEST (ESC)" : "JOIN 2P", joinBtnRect.x + joinBtnRect.w / 2, joinBtnRect.y + 14);
 
   ctx.fillStyle = "#6ed6e0";
-  ctx.font = "9px monospace";
-  ctx.fillText("◄/► SCEGLI • OK / A / INVIO PER INIZIARE", W / 2, 212);
+  ctx.font = "bold 11px monospace";
+  ctx.fillText("◄/► SCEGLI • OK / A / INVIO PER INIZIARE", W / 2, 214);
+
+  if (netStatusText) {
+    ctx.fillStyle = "#f4c24e";
+    ctx.font = "14px monospace";
+    ctx.fillText(netStatusText, W / 2, 232);
+  }
 }
 
 function drawSelect() {
@@ -2137,6 +2313,26 @@ function loop(now) {
 
   try {
     input.update();
+
+    if (peerSync.role === "guest") {
+      peerSync.sendInput({
+        left: input.isDown("P1_LEFT") || input.isDown("P2_LEFT"),
+        right: input.isDown("P1_RIGHT") || input.isDown("P2_RIGHT"),
+        up: input.isDown("P1_UP") || input.isDown("P2_UP"),
+        down: input.isDown("P1_DOWN") || input.isDown("P2_DOWN"),
+        atk1JustPressed: input.justPressed("P1_ATK1") || input.justPressed("P2_ATK1"),
+        atk2Down: input.isDown("P1_ATK2") || input.isDown("P2_ATK2"),
+        atk2JustReleased: input.justReleased("P1_ATK2") || input.justReleased("P2_ATK2")
+      });
+
+      if (state === "playing") drawPlaying();
+      else if (state === "gameover") drawGameOver();
+      else drawTitle();
+
+      requestAnimationFrame(loop);
+      return;
+    }
+
     handleActions();
 
     if (state === "title") {
@@ -2150,6 +2346,18 @@ function loop(now) {
     } else if (state === "playing") {
       updatePlaying(dt);
       drawPlaying();
+
+      if (peerSync.role === "host" && peerSync.connected) {
+        netSendAccum += dt;
+        if (netSendAccum >= 1 / 25) {
+          netSendAccum = 0;
+          peerSync.sendSnapshot(exportSnapshot({
+            state, modePlayers, worldTime, stageCleared, survivorTriggered,
+            currentWaveIndex, waveKills, bannerTimer, bannerTitle, bannerSubtitle, bannerAccent,
+            players, zombies, basketballs, vinylDiscs, vomitBlobs, projectiles, foodPickups, starPickups
+          }));
+        }
+      }
     } else if (state === "confirmWakeUp") {
       drawConfirmWakeUp();
     } else if (state === "gameover") {
